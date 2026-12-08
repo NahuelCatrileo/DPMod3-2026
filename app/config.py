@@ -58,11 +58,26 @@ class Settings(BaseSettings):
     MOCK_FAILURE_RATE: float = 0.0
 
     # --- Transporte de eventos -------------------------------------------
-    # log  -> doble de prueba: escribe el envelope a stdout y a memoria
-    # amqp -> RabbitMQ real (Equipo B)
-    EVENT_TRANSPORT: Literal["log", "amqp"] = "log"
+    # amqp -> RabbitMQ real: topic exchange durable 'pubtube.events' y mensajes
+    #         persistentes. Es el DEFAULT porque la integración con M2 (Event
+    #         Store) y M4 (q.m4.experience) necesita los eventos en el broker,
+    #         no en stdout.
+    # log  -> doble de prueba: escribe el envelope a stdout y a memoria. Para
+    #         desarrollo local sin RabbitMQ y para la suite de tests.
+    EVENT_TRANSPORT: Literal["log", "amqp"] = "amqp"
+    # Con usuario, contraseña, host, puerto y vhost. Nunca en el repositorio:
+    # sale de .env o de las variables del despliegue.
     AMQP_URL: str = "amqp://guest:guest@rabbitmq:5672/"
     AMQP_EXCHANGE: str = "pubtube.events"
+    # Latido de la conexión: detecta un broker caído a medias.
+    AMQP_HEARTBEAT_SECONDS: int = Field(default=30, ge=0)
+    # Intentos de publicación (con reconexión) antes de dar el evento por no
+    # publicado y dejarlo en el buffer.
+    AMQP_PUBLISH_RETRIES: int = Field(default=3, ge=1)
+    # Espera entre reintentos: backoff lineal (1x, 2x, 3x...).
+    AMQP_RETRY_BACKOFF_SECONDS: float = Field(default=1.0, ge=0)
+    # Cuántos eventos se retienen en memoria mientras el broker no responde.
+    AMQP_PENDING_MAX: int = Field(default=100, ge=1)
 
     # --- Scheduler (US-C2) ------------------------------------------------
     SCHEDULER_ENABLED: bool = True

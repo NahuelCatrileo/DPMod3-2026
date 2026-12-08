@@ -12,6 +12,7 @@ from app.api.routes_auth import router as auth_router
 from app.api.routes_publish import router as publish_router
 from app.api.routes_users import router as users_router
 from app.config import get_settings
+from app.infra.events.publisher import close_event_publisher
 from app.infra.publishers.factory import get_publisher
 from app.oauth.routes_oauth import router as oauth_router
 from app.scheduler.scheduler import shutdown_scheduler, start_scheduler
@@ -36,6 +37,10 @@ async def lifespan(_: FastAPI):
     start_scheduler()
     yield
     shutdown_scheduler()
+    # Cierre ordenado del transporte de eventos: intenta publicar lo pendiente
+    # y cierra la conexión AMQP. Después del scheduler, para no cortar un
+    # evento que un job todavía está emitiendo.
+    close_event_publisher()
     logger.info("modulo_detenido")
 
 

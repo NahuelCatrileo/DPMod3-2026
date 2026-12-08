@@ -15,8 +15,9 @@ services:
       timeout: 3s
       retries: 10
 
-  # Broker local para desarrollar sin depender del Equipo B.
-  # Cuando su exchange esté operativo, apunten AMQP_URL allá y bajen este.
+  # Broker local: es el que usa el módulo por defecto (EVENT_TRANSPORT=amqp).
+  # Para la integración real, apunten AMQP_URL al broker de M2; los bindings
+  # m3.publish.# del exchange pubtube.events son de M2.
   rabbitmq:
     image: rabbitmq:3-management-alpine
     ports:
@@ -36,6 +37,16 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      # El transporte de eventos por defecto es AMQP: si el broker no está
+      # listo, el módulo igual arranca (conexión perezosa), pero con esto
+      # evitamos un primer evento fallido en el arranque normal.
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      # Permite forzar log sin tocar .env (p. ej. EVENT_TRANSPORT=log up).
+      EVENT_TRANSPORT: ${EVENT_TRANSPORT:-amqp}
+      AMQP_URL: ${AMQP_URL:-amqp://guest:guest@rabbitmq:5672/}
+      AMQP_EXCHANGE: ${AMQP_EXCHANGE:-pubtube.events}
     ports:
       - "8000:8000"
     # Migraciones antes de arrancar: el clon limpio debe funcionar sin

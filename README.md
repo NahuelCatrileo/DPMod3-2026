@@ -84,7 +84,19 @@ pytest --cov=app --cov-report=term-missing
 ruff check app tests
 ```
 
-Estado actual: **407 tests, 96 % de cobertura**. El umbral de la DoD es 70 %.
+La suite normal no necesita RabbitMQ: `tests/conftest.py` fuerza
+`EVENT_TRANSPORT=log`. La prueba de integración de eventos se salta sola y se
+corre aparte, contra un broker real:
+
+```bash
+docker compose up -d rabbitmq
+AMQP_URL=amqp://guest:guest@localhost:5672/ RABBITMQ_INTEGRATION=1 \
+  pytest tests/test_event_transport.py -m integration -v
+```
+
+Estado actual: **430 tests** (407 previos + 23 de transporte de eventos; la
+prueba de integración se salta sin `RABBITMQ_INTEGRATION=1`), **96 % de
+cobertura**. El umbral de la DoD es 70 %.
 
 ---
 
@@ -99,7 +111,13 @@ Estado actual: **407 tests, 96 % de cobertura**. El umbral de la DoD es 70 %.
 | `PUBLISH_MAX_ATTEMPTS` | int ≥ 1 | US-C5. Intentos por publicación antes de emitir `publish.failed`. |
 | `PUBLISH_RETRY_BACKOFF_SECONDS` | int | US-C5. Base del backoff para errores transitorios (60 → 120 → 240…). |
 | `PUBLISH_QUOTA_RETRY_SECONDS` | int | US-C5. Espera fija para `QUOTA_EXCEEDED` (la cuota se restablece por ventana). |
-| `EVENT_TRANSPORT` | `log` \| `amqp` | `log` es el doble de prueba. `amqp` publica a RabbitMQ. |
+| `EVENT_TRANSPORT` | `amqp` \| `log` | **`amqp` por defecto** (ADR-0010): publica en RabbitMQ con routing keys `m3.publish.*`. `log` es el doble de prueba por stdout, para trabajar sin broker y para la suite. |
+| `AMQP_URL` | URL AMQP | ADR-0010. Host, puerto, vhost y credenciales del broker. En el compose de desarrollo, `amqp://guest:guest@rabbitmq:5672/`. No versionar credenciales reales. |
+| `AMQP_EXCHANGE` | texto | ADR-0010. Exchange `topic` durable. Por defecto `pubtube.events`. |
+| `AMQP_HEARTBEAT_SECONDS` | int ≥ 0 | ADR-0010. Latido de la conexión. |
+| `AMQP_PUBLISH_RETRIES` | int ≥ 1 | ADR-0010. Intentos con reconexión antes de dejar el evento en el buffer. |
+| `AMQP_RETRY_BACKOFF_SECONDS` | float ≥ 0 | ADR-0010. Base del backoff lineal entre intentos. |
+| `AMQP_PENDING_MAX` | int ≥ 1 | ADR-0010. Tope del buffer en memoria de eventos sin publicar. |
 | `SCHEDULER_ENABLED` | bool | Apagar en tests. |
 | `SCHEDULER_MISFIRE_GRACE_SECONDS` | int | Margen para ejecutar jobs atrasados tras un reinicio. |
 | `JWT_SECRET_KEY` | `openssl rand -hex 32` | ADR-0005 y ADR-0007. Firma y verifica los JWT. Mismo valor que `JWT_SECRET` del gateway. Con `APP_ENV=prod` el módulo no firma con el valor de ejemplo ni con una clave de menos de 32 bytes. |
@@ -131,6 +149,7 @@ Estado actual: **407 tests, 96 % de cobertura**. El umbral de la DoD es 70 %.
 | US-C3 · YouTube real | 8 | **En curso** (Sprint 3): OAuth listo (C3.1–C3.3), subida real con `videos.insert` reanudable (C3.5) y metadatos del M1 por REST (C3.4) | Archivo del video del M1 (C3.4), mapeo fino de errores (C3.6), pruebas y demo (C3.7–C3.8) |
 | US-C7 · Reintento manual | 3 | No iniciada | Sprint 4 |
 | Issue #11 · Cuentas de usuario y sesiones (pedido del Módulo 4) | — | **Completa en el módulo y verificada** (ADR-0009, `docs/pruebas-issue-11.md`) | Que el Equipo D integre el parche del gateway y que se acuerden HTTPS, CORS y cookies (`docs/gateway-auth-usuarios.md`) |
+| Issue · Eventos en RabbitMQ con routing keys `m3.publish.*` | — | **Completa del lado de M3** (ADR-0010, `docs/contratos/eventos.md`) | Que M2 confirme exchange, bindings y credenciales; que M4 conecte `module3-api` a `module2-internal` y valide `q.m4.experience` |
 
 **`failed` es terminal, `pending` no.** El reintento manual de una publicación
 fallida (US-C7) queda para el Sprint 4: `failed → pending` **no** está permitido
@@ -203,6 +222,15 @@ desarrolló esa parte (Guía §4.6).
    `$argon2id$` y en `refresh_token` solo el SHA-256 de la cookie. Hacer
    refresh, después logout, y mostrar que la cookie anterior responde 401.
 
+10. **Eventos en RabbitMQ.** Abrir <http://localhost:15672> (`guest`/`guest`),
+    *Exchanges* → `pubtube.events` (`topic`, `durable`) y una cola de prueba
+    bindeada a `m3.publish.#`. Programar una publicación y mostrar en
+    *Queues → Get messages* la routing key `m3.publish.scheduled` y el envelope
+    con `correlationId`. Reiniciar el broker (`docker compose restart
+    rabbitmq`) y mostrar que el mensaje sigue ahí (persistente). Detalle en
+    [`docs/contratos/eventos.md`](docs/contratos/eventos.md) y decisión en
+    [`ADR/0010`](ADR/0010-transporte-amqp-y-routing-keys.md).
+
 ---
 
 ## Puntos abiertos de contrato
@@ -243,6 +271,14 @@ acta (Guía §5.4). No se resuelven por decisión unilateral.
    hay que acordar si la UI va bajo el mismo dominio que el gateway: si no,
    hace falta CORS con credenciales y `AUTH_COOKIE_SAMESITE=none`.
 
+6. **Eventos en el broker (issue de eventos, ADR-0010).** Del lado de M3 ya
+   está todo: `EVENT_TRANSPORT=amqp` por defecto, exchange `pubtube.events`
+   durable, mensajes persistentes, confirms y routing keys `m3.publish.*`.
+   Falta coordinar con M2 el exchange/bindings/credenciales definitivos y con
+   M4 la red de Compose (`module3-api` en `module2-internal`) y la prueba de
+   `q.m4.experience`. Hasta entonces, la prueba de integración del CI valida el
+   transporte contra un RabbitMQ propio, no contra el broker de M2.
+
 ---
 
 ## Estructura
@@ -255,7 +291,7 @@ app/
 ├── domain/                Máquina de estados y códigos de error registrados
 ├── infra/
 │   ├── db.py models.py    Persistencia (publication, Doc 3 §6; cuentas y sesiones, ADR-0009)
-│   ├── events/            Envelope + publicador de eventos (doble y AMQP)
+│   ├── events/            Envelope + routing keys `m3.*` + publicador (doble y AMQP con confirms)
 │   ├── module1.py         Cliente REST de metadatos del M1 (US-C3.4)
 │   └── publishers/        Publisher, MockPublisher, YouTubePublisher, factory
 ├── services/              Casos de uso: programar y ejecutar publicación; emitir tokens y sesiones

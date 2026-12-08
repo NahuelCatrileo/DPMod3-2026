@@ -18,6 +18,18 @@ jobs:
   gateway-integration:
     name: Test, build and smoke-test M3 through Gateway
     runs-on: ubuntu-latest
+    services:
+      # Issue de integración de eventos: la prueba `-m integration` publica de
+      # verdad en este RabbitMQ y lee de una cola bindeada a m3.publish.#.
+      rabbitmq:
+        image: rabbitmq:3-alpine
+        ports:
+          - "5672:5672"
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     env:
       MODULE_SLOT: "3"
       MODULE_PORT: "8003"
@@ -48,6 +60,13 @@ jobs:
 
       - name: Tests
         run: pytest --cov=app --cov-report=term-missing --cov-fail-under=70
+
+      - name: Integration tests (RabbitMQ)
+        env:
+          RABBITMQ_INTEGRATION: "1"
+          AMQP_URL: amqp://guest:guest@localhost:5672/
+          AMQP_EXCHANGE: pubtube.events
+        run: pytest tests/test_event_transport.py -m integration -v
 
       - uses: docker/setup-buildx-action@v3
 

@@ -3,22 +3,46 @@
 Dos implementaciones detrás de la misma interfaz:
 
   LogEventPublisher  -> doble de prueba (Guía §5.1). Escribe a stdout y guarda
-                        en memoria. Nos permite avanzar sin depender del
-                        Equipo B y es lo que usan los tests.
-  AmqpEventPublisher -> RabbitMQ real, topic exchange 'pubtube.events'.
+                        en memoria. No necesita broker; es lo que usan los
+                        tests y el modo `EVENT_TRANSPORT=log`.
+  AmqpEventPublisher -> RabbitMQ real, topic exchange durable
+                        'pubtube.events' (o el configurado en AMQP_EXCHANGE).
 
-Se elige con EVENT_TRANSPORT=log|amqp. Mientras no confirmemos con Equipo B
-que el exchange está operativo, el default es 'log'.
+Se elige con EVENT_TRANSPORT=amqp|log. El default es `amqp`: la integración con
+M2 (Event Store) y M4 (q.m4.experience) necesita los eventos en el broker, no
+solo en stdout. `log` queda para desarrollo local sin RabbitMQ y para la suite.
+
+Garantías del camino AMQP:
+
+- Exchange `topic` durable y mensajes persistentes (`delivery_mode=2`), para
+  que un reinicio del broker no borre el exchange ni los mensajes encolados.
+- **Publisher confirms** (`confirm_delivery()` + `mandatory=True`): un mensaje
+  que el broker no confirma o que no rutea a ninguna cola se trata como fallo
+  y se registra; no se da por publicado.
+- **Reconexión** ante caída del broker: se descarta el canal roto, se reconecta
+  y se reintenta con backoff acotado.
+- Si tras los reintentos sigue sin poder publicarse, el envelope queda en un
+  buffer en memoria acotado y se registra un ERROR con el evento completo (id,
+  tipo, correlationId y payload), así no hay pérdida silenciosa y el evento se
+  reintenta en la siguiente publicación.
+
+Limitación conocida (documentada en ADR-0010): el buffer es en memoria. Si el
+proceso muere con eventos pendientes, se pierden; cerrar ese hueco requiere un
+patrón outbox transaccional, fuera del alcance de este issue.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import threading
+import time
 from abc import ABC, abstractmethod
+from collections import deque
 from typing import Any
 
 from app.config import get_settings
+from app.infra.events.routing import routing_key_for
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +52,11 @@ class EventPublisher(ABC):
 
     @abstractmethod
     def publish(self, envelope: dict[str, Any]) -> None:
-        """Publica un envelope ya construido usando envelope['type'] como routing key."""
+        """Publica un envelope ya construido.
+
+        La routing key sale de `envelope['type']` con el mapeo de
+        `app.infra.events.routing` (prefijo `m3.` de la topología de M2).
+        """
 
     def close(self) -> None:  # pragma: no cover - opcional
         return None
@@ -57,56 +85,200 @@ class LogEventPublisher(EventPublisher):
 
 
 class AmqpEventPublisher(EventPublisher):
-    """Publicador real contra RabbitMQ.
+    """Publicador real contra RabbitMQ, con confirms y reconexión.
 
-    Reconecta de forma perezosa: si el broker no está arriba al arrancar,
-    la aplicación NO se cae; se reintenta en la siguiente publicación.
+    La conexión es perezosa: si el broker no está arriba al arrancar, la
+    aplicación NO se cae; el primer evento intenta conectar y, si no puede, se
+    registra el fallo y el envelope queda en el buffer.
     """
 
-    def __init__(self, amqp_url: str, exchange: str) -> None:
+    def __init__(
+        self,
+        amqp_url: str,
+        exchange: str,
+        *,
+        heartbeat_seconds: int = 30,
+        publish_retries: int = 3,
+        retry_backoff_seconds: float = 1.0,
+        pending_max: int = 100,
+    ) -> None:
         self._amqp_url = amqp_url
         self._exchange = exchange
+        self._heartbeat_seconds = heartbeat_seconds
+        self._publish_retries = max(1, publish_retries)
+        self._retry_backoff_seconds = max(0.0, retry_backoff_seconds)
+        self._pending: deque[dict[str, Any]] = deque(maxlen=max(1, pending_max))
         self._connection = None
         self._channel = None
+        # pika.BlockingConnection no es thread-safe y publican el scheduler
+        # (hilo de APScheduler) y la API (hilo de FastAPI).
+        self._lock = threading.RLock()
+
+    # --- Conexión ---------------------------------------------------------
 
     def _ensure_channel(self):
-        import pika  # import local: los tests no necesitan pika instalado
+        import pika
 
         if self._channel is not None and not self._channel.is_closed:
             return self._channel
 
-        params = pika.URLParameters(self._amqp_url)
-        self._connection = pika.BlockingConnection(params)
+        self._reset_connection()
+        parametros = pika.URLParameters(self._amqp_url)
+        parametros.heartbeat = self._heartbeat_seconds
+        self._connection = pika.BlockingConnection(parametros)
         self._channel = self._connection.channel()
         self._channel.exchange_declare(
             exchange=self._exchange, exchange_type="topic", durable=True
         )
+        # Publisher confirms: basic_publish levanta si el broker no confirma
+        # (NackError) o si el mensaje no rutea a ninguna cola (UnroutableError,
+        # con mandatory=True).
+        self._channel.confirm_delivery()
+        logger.info(
+            "amqp_conectado exchange=%s url=%s",
+            self._exchange,
+            _url_sin_credenciales(self._amqp_url),
+        )
         return self._channel
 
+    def _reset_connection(self) -> None:
+        for objeto in (self._channel, self._connection):
+            if objeto is None:
+                continue
+            try:
+                if getattr(objeto, "is_open", not getattr(objeto, "is_closed", True)):
+                    objeto.close()
+            except Exception:  # noqa: BLE001 - cerrar nunca debe romper el flujo
+                logger.debug("amqp_error_al_cerrar", exc_info=True)
+        self._channel = None
+        self._connection = None
+
+    # --- Publicación ------------------------------------------------------
+
     def publish(self, envelope: dict[str, Any]) -> None:
+        # Fuera del try: un tipo desconocido es un error de programación, no
+        # un fallo del broker, y no se debe bufferizar.
+        routing_key = routing_key_for(envelope["type"])
+
+        with self._lock:
+            self._flush_pending()
+            self._deliver(envelope, routing_key, retries=self._publish_retries)
+
+    def _deliver(
+        self, envelope: dict[str, Any], routing_key: str, *, retries: int
+    ) -> bool:
         import pika
 
-        channel = self._ensure_channel()
-        channel.basic_publish(
-            exchange=self._exchange,
-            routing_key=envelope["type"],
-            body=json.dumps(envelope, ensure_ascii=False).encode("utf-8"),
-            properties=pika.BasicProperties(
-                content_type="application/json",
-                delivery_mode=2,  # persistente
-                message_id=envelope["id"],
-                correlation_id=envelope["correlationId"],
-            ),
-        )
-        logger.info(
-            "evento_publicado(amqp) type=%s correlationId=%s",
-            envelope["type"],
-            envelope["correlationId"],
-        )
+        ultimo_error: Exception | None = None
+        for intento in range(1, retries + 1):
+            try:
+                canal = self._ensure_channel()
+                canal.basic_publish(
+                    exchange=self._exchange,
+                    routing_key=routing_key,
+                    body=json.dumps(envelope, ensure_ascii=False).encode("utf-8"),
+                    properties=pika.BasicProperties(
+                        content_type="application/json",
+                        content_encoding="utf-8",
+                        # 2 = persistente: sobrevive a un reinicio del broker
+                        # siempre que la cola también sea durable.
+                        delivery_mode=2,
+                        message_id=envelope["id"],
+                        correlation_id=envelope["correlationId"],
+                        timestamp=int(time.time()),
+                        type=envelope["type"],
+                        app_id=envelope.get("source"),
+                    ),
+                    mandatory=True,
+                )
+                logger.info(
+                    "evento_publicado(amqp) exchange=%s routing_key=%s "
+                    "type=%s message_id=%s correlationId=%s",
+                    self._exchange,
+                    routing_key,
+                    envelope["type"],
+                    envelope["id"],
+                    envelope["correlationId"],
+                )
+                return True
+            except Exception as exc:  # noqa: BLE001 - broker, IO o properties
+                ultimo_error = exc
+                logger.warning(
+                    "evento_publicacion_fallida intento=%s/%s routing_key=%s "
+                    "message_id=%s correlationId=%s motivo=%s: %s",
+                    intento,
+                    retries,
+                    routing_key,
+                    envelope.get("id"),
+                    envelope.get("correlationId"),
+                    type(exc).__name__,
+                    exc,
+                )
+                self._reset_connection()
+                if intento < retries:
+                    time.sleep(self._retry_backoff_seconds * intento)
 
-    def close(self) -> None:  # pragma: no cover
-        if self._connection is not None and self._connection.is_open:
-            self._connection.close()
+        self._pending.append(envelope)
+        logger.error(
+            "evento_no_publicado exchange=%s routing_key=%s type=%s message_id=%s "
+            "correlationId=%s pendientes=%s motivo=%s: %s envelope=%s",
+            self._exchange,
+            routing_key,
+            envelope.get("type"),
+            envelope.get("id"),
+            envelope.get("correlationId"),
+            len(self._pending),
+            type(ultimo_error).__name__ if ultimo_error else "desconocido",
+            ultimo_error,
+            json.dumps(envelope, ensure_ascii=False),
+        )
+        return False
+
+    def _flush_pending(self) -> None:
+        """Reintenta los eventos que quedaron sin publicar (una pasada)."""
+        if not self._pending:
+            return
+
+        pendientes = list(self._pending)
+        self._pending.clear()
+        for envelope in pendientes:
+            try:
+                routing_key = routing_key_for(envelope["type"])
+            except ValueError:  # pragma: no cover - solo si el buffer se corrompe
+                logger.error(
+                    "evento_pendiente_irroutable message_id=%s", envelope.get("id")
+                )
+                continue
+            self._deliver(envelope, routing_key, retries=1)
+
+    # --- Diagnóstico y cierre --------------------------------------------
+
+    @property
+    def pending_count(self) -> int:
+        """Eventos en memoria esperando que el broker vuelva."""
+        return len(self._pending)
+
+    def close(self) -> None:
+        with self._lock:
+            if self._pending:
+                self._flush_pending()
+            if self._pending:
+                logger.error(
+                    "eventos_no_publicados_al_cerrar exchange=%s pendientes=%s "
+                    "(el buffer es en memoria: se pierden al terminar el proceso)",
+                    self._exchange,
+                    len(self._pending),
+                )
+            self._reset_connection()
+            logger.info("amqp_cerrado exchange=%s", self._exchange)
+
+
+def _url_sin_credenciales(amqp_url: str) -> str:
+    """URL sin usuario ni contraseña, para poder loguearla."""
+    if "@" not in amqp_url:
+        return amqp_url
+    esquema, _, resto = amqp_url.partition("://")
+    return f"{esquema}://***@{resto.partition('@')[2]}"
 
 
 _event_publisher: EventPublisher | None = None
@@ -119,7 +291,12 @@ def get_event_publisher() -> EventPublisher:
         settings = get_settings()
         if settings.EVENT_TRANSPORT == "amqp":
             _event_publisher = AmqpEventPublisher(
-                settings.AMQP_URL, settings.AMQP_EXCHANGE
+                settings.AMQP_URL,
+                settings.AMQP_EXCHANGE,
+                heartbeat_seconds=settings.AMQP_HEARTBEAT_SECONDS,
+                publish_retries=settings.AMQP_PUBLISH_RETRIES,
+                retry_backoff_seconds=settings.AMQP_RETRY_BACKOFF_SECONDS,
+                pending_max=settings.AMQP_PENDING_MAX,
             )
         else:
             _event_publisher = LogEventPublisher()
@@ -129,3 +306,17 @@ def get_event_publisher() -> EventPublisher:
 def set_event_publisher(publisher: EventPublisher | None) -> None:
     global _event_publisher
     _event_publisher = publisher
+
+
+def close_event_publisher() -> None:
+    """Cierra el publicador activo (apagado ordenado de la aplicación).
+
+    No crea uno si nunca se usó: apagar no debe abrir una conexión al broker.
+    """
+    global _event_publisher
+    if _event_publisher is None:
+        return
+    try:
+        _event_publisher.close()
+    finally:
+        _event_publisher = None

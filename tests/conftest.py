@@ -6,7 +6,12 @@ _tmp_db = os.path.join(tempfile.mkdtemp(), "test.db")
 os.environ.setdefault("APP_ENV", "test")
 os.environ.setdefault("DATABASE_URL", f"sqlite:///{_tmp_db}")
 os.environ.setdefault("PUBLISHER_MODE", "mock")
-os.environ.setdefault("EVENT_TRANSPORT", "log")
+# Se FUERZA log (no setdefault): el servicio `tests` de docker compose carga
+# .env, donde el transporte por defecto es amqp, y ningún test debe intentar
+# hablar con RabbitMQ. La prueba de integración real se salta sola y arma su
+# propio publicador (tests/test_event_transport.py).
+os.environ["EVENT_TRANSPORT"] = "log"
+os.environ.setdefault("AMQP_URL", "amqp://guest:guest@rabbitmq:5672/")
 os.environ.setdefault("MOCK_LATENCY_SECONDS", "0")
 os.environ.setdefault("MOCK_FAILURE_RATE", "0")
 os.environ.setdefault("SCHEDULER_ENABLED", "false")
