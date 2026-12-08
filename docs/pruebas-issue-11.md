@@ -1,22 +1,54 @@
 # Informe de pruebas — issue #11 (cuentas de usuario y sesiones)
 
-2026-10-28 · Módulo 3 (Equipo C) · ADR-0009
+2026-10-28 · Módulo 3 (Equipo C) · ADR-0009 · Actualizado 2026-12-07
 
 ## Resumen
 
-El Módulo 3 cumple los criterios de aceptación del issue #11 que dependen de
-él, verificados sobre PostgreSQL 16 con `APP_ENV=prod`. El flujo obligatorio
-de la sección 10 funciona **a través del gateway con el parche** de
-[`gateway-auth-usuarios.md`](gateway-auth-usuarios.md): 74 chequeos pasan y
-ninguno falla.
+**El flujo completo funciona a través del gateway desplegado en la VPS**
+(2026-12-07): 25 chequeos pasan y ninguno falla. Con eso se cumple la condición
+de cierre del issue #11.
 
-**El issue no se puede cerrar todavía.** El gateway `develop` del Módulo 4,
-sin el parche, responde 401 a `register` y `login`. Esa es la única
-dependencia que bloquea el flujo completo. Hay además tres pendientes:
+- El Módulo 3 cumple los criterios que dependen de él, verificados sobre
+  PostgreSQL 16 con `APP_ENV=prod` (2026-10-28, secciones siguientes).
+- El 2026-12-07 el Equipo D integró en el gateway su propia implementación de
+  las rutas de sesión (`PubTube-Mod4` `develop` en `baba783`, commit
+  `3bab004`). Ya no hace falta `gateway-issue-11.patch`, que queda solo como
+  referencia de la verificación de octubre.
+- Quedan dos pendientes que no impiden cerrar el issue, pero sí que el login
+  funcione completo **en un navegador** contra la VPS (ver
+  [Pendiente](#pendiente-fuera-del-módulo-3)): la cookie `Secure` por HTTP y
+  CORS.
 
-- acordar HTTPS, CORS y cookies;
-- desplegar en la VPS;
-- conectar el frontend.
+### Verificación en la VPS (2026-12-07)
+
+Gateway público `http://148.116.105.83:8000`, con el Módulo 3 desplegado en
+modo mock. Pasos del mensaje del Equipo D y flujo de la sección 10 completo,
+con dos cuentas y una publicación de prueba programada a +2 minutos:
+
+| Paso | Resultado |
+|---|---|
+| `GET /api/health` | 200 |
+| `register` · el mismo correo · `register` con el alias `username` | 201 · 409 `DUPLICATE_CONTENT` · 201 |
+| Nombre con tildes enviado en UTF-8 (`José Muñoz`) | Se guarda tal cual |
+| `login` con contraseña incorrecta · `login` | 401 sin `Set-Cookie` · 200 con `access_token`, `token_type: Bearer`, `expires_in: 1800`, `kind: user` |
+| Cookie del login | `pubtube_refresh; HttpOnly; Max-Age=604800; Path=/api/auth; SameSite=strict; Secure` |
+| `/api/auth/me` sin token · con token | 401 · 200 con la cuenta correcta |
+| `/api/content/health`, `/api/events/health`, `/api/publish/health` | 401 sin token · 200 con token |
+| Ana programa · Ana consulta · Beto consulta | 202 · 200 · 404 |
+| `refresh` sin `X-CSRF-Protection` · con ella | 403 · 200 con JWT nuevo y cookie rotada |
+| Reusar la cookie anterior · la nueva después del reuso | 401 · 401 (se revoca la sesión) |
+| `logout` · `refresh` con la cookie de antes del logout | 204 con la cookie borrada · 401 |
+| Token alterado | 401 |
+| La publicación se ejecuta | `pending → published` |
+| `POST /api/auth/token` por el gateway | Llega al Módulo 3 (401 con un cliente inexistente) |
+
+Los pasos con cookie se probaron enviando la cookie explícita, como un
+cliente por HTTPS. Por HTTP, un navegador no la guarda: ver Pendiente.
+
+El mismo día, en local y sin Docker, se verificó el gateway `develop`
+`baba783` contra el Módulo 3 de `dev` (`a258765`) con la cookie `Secure`
+activada: sus 118 tests pasan y `flujo_gateway.sh` da 26 PASS, 0 FAIL, con
+cliente de servicio incluido.
 
 ## Versiones probadas
 
@@ -27,6 +59,10 @@ dependencia que bloquea el flujo completo. Hay además tres pendientes:
 | Gateway parcheado | `PubTube-Mod4` `develop` en `7b8b2b3` + `scripts/verificacion_issue11/gateway-issue-11.patch` |
 | Gateway oficial | imagen `ghcr.io/tilininsano312/pubtube-mod4:develop` |
 | Base de datos | `postgres:16-alpine` |
+
+Estas son las versiones de la verificación de octubre. La del 2026-12-07 usó
+el gateway de la VPS y, en local, `PubTube-Mod4` `develop` en `baba783` con el
+Módulo 3 de `dev` en `a258765`.
 
 ## Pruebas automatizadas
 
@@ -209,30 +245,61 @@ Probado a mano sobre la base de la corrida anterior:
 | 12 | Publicaciones protegidas por propietario | ✅ | S10: 200 para el dueño y 404 para otro. C12, ROL |
 | 13 | Los clientes de servicio mantienen su funcionalidad | ✅ | C13: `/api/auth/token` por los dos gateways; ven todas las publicaciones |
 | 14 | Migraciones sobre una base existente | ✅ | C14: 0002 → 0003 → 0004 con datos, más el downgrade |
-| 15 | El gateway expone las rutas nuevas | ⏳ M4 | Con el parche: S10 completo. `develop` oficial: `register` y `login` responden 401 |
+| 15 | El gateway expone las rutas nuevas | ✅ | VPS (2026-12-07): flujo de la sección 10 completo por el gateway, 25 PASS. `develop` `baba783` del Equipo D, implementación propia |
 | 16 | Integración con JWT reales | ✅ | Todos los tokens del E2E los emite el módulo; el CI hace lo mismo con la imagen del gateway |
-| 17 | Toda la suite termina correctamente | ✅ | 407 tests en M3 y 108 en el gateway |
-| 18 | Documentación y OpenAPI al día | ✅ | C18; `docs/contratos/rest.md`, `docs/gateway-auth-usuarios.md`, ADR-0009 |
+| 17 | Toda la suite termina correctamente | ✅ | 407 tests en M3; 108 en el gateway con el parche (octubre) y 118 en su `develop` `baba783` (2026-12-07) |
+| 18 | Documentación y OpenAPI al día | ✅ | C18; `docs/contratos/rest.md`, `docs/contratos/openapi.json` (exportado el 07-12), `docs/gateway-auth-usuarios.md`, ADR-0009 |
 
 ## Pendiente, fuera del Módulo 3
 
-1. **Gateway (Módulo 4):** integrar el parche (PR separada). Con eso, el
-   criterio 15 y la condición de cierre del issue quedan cubiertos. El paso de
-   sesión del CI del Módulo 3 pasará entonces a ir entero por el gateway.
-2. **HTTPS, CORS y cookies:** la VPS sirve NGINX solo por HTTP en el puerto
-   80. Las opciones están en `gateway-auth-usuarios.md`, sección 4.
-3. **Despliegue en la VPS:** la migración `0004` corre sola al arrancar el
-   módulo, como mostró el C14. No se verificó en la VPS: no hay acceso desde
-   el Equipo C.
-4. **Frontend:** conectar las vistas de login y registro. El
-   `RegisterPayload` actual (`username`) ya funciona.
+Resueltos el 2026-12-07: el gateway publica las rutas (criterio 15) y el
+Módulo 3 desplegado en la VPS ya tiene las cuentas (el registro y el login
+funcionan, así que la migración `0004` está aplicada).
+
+Siguen pendientes, y ninguno bloquea el cierre del issue:
+
+1. **La cookie de sesión no funciona en un navegador por HTTP.** El Módulo 3
+   de la VPS la marca `Secure` y el gateway se sirve por HTTP en una IP. Los
+   navegadores no guardan una cookie `Secure` de un sitio HTTP que no sea
+   `localhost`. El login funciona, pero al recargar se pierde la sesión, el
+   logout no revoca la sesión en el servidor y a los 30 minutos hay que entrar
+   de nuevo. Solución: HTTPS en la VPS. Mientras tanto,
+   `AUTH_COOKIE_SECURE=false` en el `.env` del Módulo 3 de la VPS (por HTTP la
+   cookie viaja sin cifrar de todos modos).
+2. **CORS.** Antes del login, el navegador envía un `OPTIONS` de verificación
+   y el gateway lo responde 401, sin cabeceras `Access-Control-*`. Una UI
+   servida desde otro origen no puede llamar al gateway. Funciona si la UI se
+   sirve en el mismo origen que el gateway (recomendado) o con el proxy de
+   Vite en desarrollo. Opciones en `gateway-auth-usuarios.md`, sección 4.
+3. **CI del Módulo 3.** El paso de sesión todavía crea la cuenta y la sesión
+   directo en el módulo. Con el gateway actual puede ir entero por el gateway
+   (`m3` → `$gw` en ese paso del workflow).
+4. **Frontend.** Las vistas de sesión, programación y seguimiento están
+   conectadas en la rama `feature/module3-publicaciones` del fork
+   `Christian21321/PubTube-ui`, propuesta a `develop` de PubTube-ui
+   (`docs/module3/frontend.md` en esa rama).
 
 ## Cómo reproducir
 
+Contra un gateway que ya está corriendo (local, el `develop` del Equipo D o la
+VPS), sin Docker. Solo usa `curl` y Python 3:
+
 ```bash
-bash scripts/verificacion_issue11/run.sh            # gateway develop 7b8b2b3 + parche
-GATEWAY_REF=develop GATEWAY_PATCH= bash scripts/verificacion_issue11/run.sh   # develop del M4 tal cual
+bash scripts/verificacion_issue11/flujo_gateway.sh http://148.116.105.83:8000
+bash scripts/verificacion_issue11/flujo_gateway.sh http://localhost:8000 <client_id> <client_secret>   # incluye /api/auth/token
 ```
 
-Requiere Docker y git. Construye las imágenes, levanta todo en una red
-propia y la borra al terminar.
+Crea dos cuentas de prueba y una publicación a +5 minutos, que en modo mock se
+ejecuta y no deja un job pendiente. Envía la cookie de sesión explícita, así que
+funciona también por HTTP con la cookie `Secure`. Entre dos corridas espere un
+minuto: el gateway limita login y register a 10 por minuto.
+
+La verificación completa de octubre, que además simula la actualización de la
+base y prueba en PostgreSQL 16, sigue disponible con Docker y git:
+
+```bash
+GATEWAY_REF=develop GATEWAY_PATCH= bash scripts/verificacion_issue11/run.sh   # develop del M4 tal cual
+bash scripts/verificacion_issue11/run.sh            # versión de octubre: develop 7b8b2b3 + parche
+```
+
+Construye las imágenes, levanta todo en una red propia y la borra al terminar.
