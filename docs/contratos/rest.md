@@ -3,8 +3,18 @@
 Versión 1 · Sprint 1 · Última actualización: 2026-10-23
 
 El OpenAPI generado está en `http://localhost:8000/openapi.json` y la UI en
-`http://localhost:8000/docs`. Exportarlo a `docs/contratos/openapi.json` en
-cada PR que toque una firma.
+`http://localhost:8000/docs`. La copia versionada es
+[`openapi.json`](openapi.json) (exportada el 2026-12-07 desde `dev`
+`a258765`): sirve para generar tipos o un cliente sin levantar el módulo.
+Exportarlo de nuevo en cada PR que toque una firma:
+
+```bash
+python -c "import json; from app.main import app; print(json.dumps(app.openapi(), ensure_ascii=False, indent=2))" > docs/contratos/openapi.json
+```
+
+A través del gateway las rutas son las mismas, salvo la salud:
+`GET /health` del módulo se publica como `GET /api/publish/health`. Las rutas
+`/oauth2/*` no pasan por el gateway.
 
 ## Endpoints
 
