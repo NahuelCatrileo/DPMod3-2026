@@ -4,7 +4,16 @@ Para el Equipo D (Módulo 4). Qué ofrece el Módulo 3, qué cambia en el
 gateway, qué necesita el frontend y cómo comprobar el flujo de extremo a
 extremo. La decisión y sus motivos están en
 [ADR-0009](../ADR/0009-cuentas-de-usuario-y-sesiones.md); el contrato
-completo, en [`contratos/rest.md`](contratos/rest.md).
+completo, en [`contratos/rest.md`](contratos/rest.md), y en formato OpenAPI,
+en [`contratos/openapi.json`](contratos/openapi.json).
+
+> **Estado al 2026-12-07.** El gateway ya publica estas rutas: el Equipo D
+> integró su propia implementación (`PubTube-Mod4` `develop` en `baba783`,
+> commit `3bab004`), que cubre lo descrito abajo y además agrega un límite
+> propio para `login` y `register` y aísla las cookies entre peticiones. El
+> flujo completo funciona en la VPS (`http://148.116.105.83:8000`), con el
+> resultado en [`pruebas-issue-11.md`](pruebas-issue-11.md). Lo que queda
+> abierto es la sección 4: la cookie `Secure` por HTTP y CORS.
 
 ## Qué expone el Módulo 3
 
@@ -28,12 +37,13 @@ completo, en [`contratos/rest.md`](contratos/rest.md).
   sin `Domain`, así que el navegador la asocia al host que respondió, es
   decir, al gateway.
 
-## Cambios en el gateway (PR separada)
+## Cambios en el gateway (ya integrados)
 
-Verificados contra `develop` (`7b8b2b3`). Con el parche pasan los 108 tests
-del gateway (103 que ya existían y 5 nuevos), también con
-`ruff --select E4,E7,E9,F`. El flujo completo de abajo funciona contra una
-imagen construida con él.
+Esta es la propuesta del Equipo C (`scripts/verificacion_issue11/gateway-issue-11.patch`,
+verificada en octubre contra `develop` `7b8b2b3`: 108 tests y el flujo
+completo). El Equipo D la resolvió con su propia implementación en `baba783`,
+equivalente en lo que pide el issue. Se conserva como referencia de qué debe
+cumplir el gateway; no hace falta aplicar el parche.
 
 ### 1. Middleware
 
@@ -157,6 +167,16 @@ cabeceras con la configuración actual.
 
 ### 4. HTTPS, CORS y cookies: hay que acordarlo
 
+Lo que se observó en la VPS el 2026-12-07:
+
+- **Cookie.** El Módulo 3 la envía como `HttpOnly; Path=/api/auth;
+  SameSite=strict; Secure` y el gateway se sirve por HTTP en una IP. Un
+  navegador no guarda esa cookie: el login funciona, pero al recargar se pierde
+  la sesión y el logout no la revoca en el servidor.
+- **CORS.** El `OPTIONS` de verificación que el navegador envía antes del
+  login recibe 401 y ninguna respuesta trae cabeceras `Access-Control-*`. Una UI
+  en otro origen no puede llamar al gateway.
+
 La VPS hoy expone NGINX solo en el puerto 80 y no sirve la UI. Lo
 recomendado es HTTPS y la UI bajo el mismo dominio que el gateway (NGINX con
 `/` para la UI y `/api` para el gateway). Así no hace falta CORS y la cookie
@@ -174,10 +194,11 @@ Si la UI queda en otro sitio, hacen falta cuatro cosas:
   descarta una cookie `Secure` que llega por HTTP desde un host que no es
   `localhost`.
 
-### 5. Rate limiting (recomendado)
+### 5. Rate limiting (integrado)
 
-El límite global por IP (60 por minuto) ya cubre estas rutas. Para `login` y
-`register` conviene uno más bajo, por ejemplo 10 por minuto: en el módulo no
+El límite global por IP (60 por minuto) cubre estas rutas, y desde `baba783`
+el gateway aplica además uno propio de 10 por minuto a `login` y `register`
+(`AUTH_RATE_LIMIT_REQUESTS`, `AUTH_RATE_LIMIT_WINDOW_SECONDS`): en el módulo no
 hay bloqueo por intentos fallidos.
 
 ## Qué necesita el frontend
@@ -246,9 +267,21 @@ curl -i -b ana.antes "${C[@]}" -X POST $GW/api/auth/refresh
 curl -s -u "$CLIENT_ID:$CLIENT_SECRET" -d grant_type=client_credentials $GW/api/auth/token
 ```
 
+Los mismos pasos, automatizados y sin Docker (solo `curl` y Python 3), contra
+cualquier gateway ya levantado:
+
+```bash
+bash scripts/verificacion_issue11/flujo_gateway.sh $GW [CLIENT_ID CLIENT_SECRET]
+```
+
+Termina con `Resultado: N PASS, 0 FAIL` y código de salida 0. Envía la cookie
+explícita, así que también sirve por HTTP con la cookie `Secure`, por ejemplo
+contra la VPS. Cada corrida hace unas 25 peticiones, 7 de ellas a `login` y
+`register`: entre dos corridas espere un minuto, por los límites del gateway.
+
 El CI del Módulo 3 corre en cada push los pasos 1, 4, 5, 6, 7 y 9, con la
-imagen `pubtube-mod4:develop`. Hasta que el gateway publique estas rutas,
-la cuenta y la sesión van directo al módulo, y el JWT de usuario pasa por el
-gateway. Cuando lo integren, basta con apuntar `m3` a `$gw` en ese paso del
-workflow. El resultado de la verificación completa está en
-[`pruebas-issue-11.md`](pruebas-issue-11.md).
+imagen `pubtube-mod4:develop`. Todavía crea la cuenta y la sesión directo en el
+módulo y solo pasa el JWT de usuario por el gateway, porque se escribió cuando
+el gateway no publicaba estas rutas. Ahora que las publica, basta con apuntar
+`m3` a `$gw` en ese paso del workflow. El resultado de la verificación completa
+está en [`pruebas-issue-11.md`](pruebas-issue-11.md).
