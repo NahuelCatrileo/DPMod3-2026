@@ -3,17 +3,24 @@
   "equipo": "C",
   "generado": "2026-10-07T19:29:55+00:00",
   "envelopeVersion": 1,
+  "exchange": "pubtube.events",
   "publicamos": [
     "publish.scheduled",
     "publish.completed",
     "publish.failed"
   ],
+  "routingKeys": {
+    "publish.scheduled": "m3.publish.scheduled",
+    "publish.completed": "m3.publish.completed",
+    "publish.failed": "m3.publish.failed"
+  },
   "consumimos": [
     "metadata.updated (pendiente de acuerdo con Equipo A)"
   ],
   "puntosAbiertos": [
     "Campo 'source': incluido segun Doc 3 §3.1 y la columna source de event_store (Doc 3 §6). El Doc 1 §6.3 lo omite. ¿Equipo B lo acepta?",
-    "Payload exacto de metadata.updated y fecha de disponibilidad. ¿Equipo A?"
+    "Payload exacto de metadata.updated y fecha de disponibilidad. ¿Equipo A?",
+    "Bindings definitivos de M2 para m3.publish.# y red de Compose con M4 (q.m4.experience)."
   ],
   "ejemplos": {
     "publish.scheduled": {

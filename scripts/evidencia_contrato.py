@@ -46,6 +46,7 @@ from app.infra.events.publisher import (  # noqa: E402
     LogEventPublisher,
     set_event_publisher,
 )
+from app.infra.events.routing import ROUTING_KEYS  # noqa: E402
 from app.infra.publishers.factory import set_publisher  # noqa: E402
 from app.infra.publishers.mock import MockPublisher  # noqa: E402
 from app.services.publishing import execute_publication  # noqa: E402
@@ -97,12 +98,19 @@ salida = {
     "equipo": "C",
     "generado": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     "envelopeVersion": 1,
+    # Issue de integración de eventos: el exchange durable de M2 y las routing
+    # keys con el prefijo del módulo (`m3.*`). El `type` del envelope sigue
+    # siendo el nombre lógico del catálogo.
+    "exchange": "pubtube.events",
     "publicamos": ["publish.scheduled", "publish.completed", "publish.failed"],
+    "routingKeys": dict(ROUTING_KEYS),
     "consumimos": ["metadata.updated (pendiente de acuerdo con Equipo A)"],
     "puntosAbiertos": [
         "Campo 'source': incluido segun Doc 3 §3.1 y la columna source de "
         "event_store (Doc 3 §6). El Doc 1 §6.3 lo omite. ¿Equipo B lo acepta?",
         "Payload exacto de metadata.updated y fecha de disponibilidad. ¿Equipo A?",
+        "Bindings definitivos de M2 para m3.publish.# y red de Compose con M4 "
+        "(q.m4.experience).",
     ],
     "ejemplos": ejemplos,
 }
@@ -114,8 +122,9 @@ destino.write_text(json.dumps(salida, indent=2, ensure_ascii=False), encoding="u
 print("=" * 68)
 print("  EVIDENCIA DE CONTRATO — Modulo 3 (Equipo C)")
 print("=" * 68)
+print(f"  exchange: {salida['exchange']} (topic, durable)")
 for tipo, envelope in ejemplos.items():
-    print(f"\n--- {tipo} ---")
+    print(f"\n--- {tipo}  (routing key: {ROUTING_KEYS.get(tipo, '?')}) ---")
     print(json.dumps(envelope, indent=2, ensure_ascii=False))
 
 print("\n" + "=" * 68)

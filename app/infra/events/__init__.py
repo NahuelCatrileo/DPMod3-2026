@@ -8,8 +8,15 @@ from app.infra.events.publisher import (
     AmqpEventPublisher,
     EventPublisher,
     LogEventPublisher,
+    close_event_publisher,
     get_event_publisher,
     set_event_publisher,
+)
+from app.infra.events.routing import (
+    ROUTING_KEYS,
+    ROUTING_PREFIX,
+    UnknownEventTypeError,
+    routing_key_for,
 )
 
 __all__ = [
@@ -22,4 +29,9 @@ __all__ = [
     "AmqpEventPublisher",
     "get_event_publisher",
     "set_event_publisher",
+    "close_event_publisher",
+    "ROUTING_KEYS",
+    "ROUTING_PREFIX",
+    "UnknownEventTypeError",
+    "routing_key_for",
 ]

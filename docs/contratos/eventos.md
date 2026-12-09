@@ -1,8 +1,18 @@
 # Contrato de eventos — Módulo 3 (Equipo C)
 
-Versión 1 · Sprint 1 · Última actualización: 2026-09-10
+Versión 2 · Sprint 3 · Última actualización: 2026-12-08
 
 Fuente: Doc 1 §6.1 y §6.3 · Doc 3 §3.
+
+Cambios de la versión 2 (issue de integración de eventos):
+
+- Las **routing keys** llevan el prefijo del módulo (`m3.publish.*`), que es con
+  lo que bindea la topología vigente de M2. El `type` del envelope sigue siendo
+  el nombre lógico del catálogo.
+- `EVENT_TRANSPORT=amqp` pasa a ser el **default**: los eventos llegan al
+  exchange `pubtube.events`, no solo a stdout.
+- Se documentan exchange, persistencia, publisher confirms y la política ante
+  caída del broker.
 
 ## Envelope
 
@@ -11,7 +21,7 @@ Fuente: Doc 1 §6.1 y §6.3 · Doc 3 §3.
   "id": "uuid-v4",
   "type": "publish.scheduled",
   "version": 1,
-  "timestamp": "2026-09-17T21:30:00Z",
+  "timestamp": "2026-10-22T20:00:00Z",
   "correlationId": "uuid",
   "causationId": "uuid",
   "source": "module-3",
@@ -22,29 +32,39 @@ Fuente: Doc 1 §6.1 y §6.3 · Doc 3 §3.
 `timestamp` en UTC con sufijo `Z`. Si el evento no tiene causa previa,
 `causationId` == `id`.
 
-> **Punto abierto de contrato — pendiente de acta.**
-> El Doc 3 §3.1 incluye `source` y el modelo `event_store` del M2 tiene esa
-> columna. El Doc 1 §6.3 lo omite. Como el Doc 1 tiene precedencia (Guía §1.2),
-> hay contradicción entre documentos. Nosotros lo enviamos.
-> **Acción:** confirmar con Equipo B en la reunión de integración del jueves.
-> Si validan con `additionalProperties: false` sin `source`, nuestros eventos
-> se van a la DLQ.
+### `type` vs. routing key
+
+Son dos cosas distintas y las dos importan:
+
+| Campo | Dónde viaja | Valor | Para qué |
+|---|---|---|---|
+| `type` | Cuerpo (JSON) | `publish.scheduled` | Nombre lógico del catálogo (Doc 1 §6.1). Es lo que M2 guarda como tipo de evento. |
+| routing key | Propiedad AMQP | `m3.publish.scheduled` | Enrutamiento en el exchange. Es con lo que bindean las colas de M2 y M4. |
+
+El mapeo vive en un solo lugar: `app/infra/events/routing.py`
+(`ROUTING_KEYS`). Agregar un tipo fuera de ese catálogo falla **antes** de
+tocar el broker, para no publicar un mensaje que no rutea a ninguna cola.
+
+> **Punto abierto de contrato.** El Doc 3 §3.1 incluye `source` y el modelo
+> `event_store` del M2 tiene esa columna; el Doc 1 §6.3 lo omite. Nosotros lo
+> enviamos. Confirmar con M2/M4 en la reunión de integración: obligatoriedad de
+> `source`, regla de `causationId` en eventos raíz, formato/validación de
+> `correlationId` y política frente a propiedades adicionales.
 
 ## Eventos que publicamos
 
-| Routing key | Cuándo | Payload |
-|---|---|---|
-| `publish.scheduled` | Al aceptar `POST /api/publish/schedule` | `contentId`, `scheduleAt`, `timezone` |
-| `publish.completed` | Publicación exitosa | `contentId`, `youtubeVideoId`, `publishedAt` |
-| `publish.failed` | Fallo definitivo: error no reintentable o intentos agotados | `contentId`, `errorCode`, `attempt`, `reason` |
+| `type` | Routing key | Cuándo | Payload |
+|---|---|---|---|
+| `publish.scheduled` | `m3.publish.scheduled` | Al aceptar `POST /api/publish/schedule` | `contentId`, `scheduleAt`, `timezone` |
+| `publish.completed` | `m3.publish.completed` | Publicación exitosa | `contentId`, `youtubeVideoId`, `publishedAt` |
+| `publish.failed` | `m3.publish.failed` | Fallo definitivo: error no reintentable o intentos agotados | `contentId`, `errorCode`, `attempt`, `reason` |
 
-Ejemplos:
+Ejemplos de payload:
 
 ```json
-{ "contentId": "c-001", "scheduleAt": "2026-09-17T21:30:00Z", "timezone": "America/Santiago" }
-{ "contentId": "c-001", "youtubeVideoId": "6226af224c1", "publishedAt": "2026-09-17T21:30:02Z" }
-{ "contentId": "c-001", "errorCode": "OAUTH_ERROR", "attempt": 1, "reason": "..." }
-{ "contentId": "c-002", "errorCode": "QUOTA_EXCEEDED", "attempt": 3, "reason": "..." }
+{ "contentId": "c-001", "scheduleAt": "2026-10-22T20:00:00Z", "timezone": "America/Santiago" }
+{ "contentId": "c-001", "youtubeVideoId": "6226af224c1", "publishedAt": "2026-10-22T20:01:00Z" }
+{ "contentId": "c-001", "errorCode": "QUOTA_EXCEEDED", "attempt": 3, "reason": "..." }
 ```
 
 `errorCode` solo toma valores de la lista registrada (Doc 1 §6.3). El mapeo de
@@ -53,7 +73,7 @@ las respuestas de la YouTube Data API a esos códigos (HTTP + `reason` →
 → «Mapeo de errores de la YouTube Data API» (US-C3.6), y su prueba de contrato
 en `tests/test_youtube_api.py`.
 
-### Reintentos (US-C5)
+### Reintentos de publicación (US-C5)
 
 No publicamos un evento por cada intento fallido:
 
@@ -74,6 +94,98 @@ No publicamos un evento por cada intento fallido:
 El mapeo completo clase ↔ códigos está en `ADR/0006-clasificacion-errores-reintentos.md`.
 **Los esquemas no cambian** (Guía §5.4): mismos eventos, mismos campos.
 
+## Transporte AMQP
+
+`EVENT_TRANSPORT=amqp` (default) publica en RabbitMQ. `EVENT_TRANSPORT=log` es
+el doble de prueba para desarrollo sin broker y para la suite. Cambiar de uno a
+otro es configuración, no código.
+
+### Topología
+
+| Elemento | Valor |
+|---|---|
+| Exchange | `pubtube.events` (`AMQP_EXCHANGE`), tipo `topic`, **durable** |
+| Routing keys | `m3.publish.scheduled`, `m3.publish.completed`, `m3.publish.failed` |
+| Colas consumidoras | De M2 (Event Store) y `q.m4.experience` de M4; M3 no las declara |
+| Conexión | `AMQP_URL` con host, puerto, vhost y credenciales |
+| Mensajes | **Persistentes** (`delivery_mode=2`), `content_type=application/json` |
+
+El exchange se re-declara de forma idempotente al conectar: si M2 ya lo creó
+con los mismos parámetros, no pasa nada; si no existe, M3 lo crea durable.
+
+### Propiedades del mensaje
+
+Además del cuerpo (el envelope completo):
+
+| Propiedad AMQP | Valor |
+|---|---|
+| `message_id` | `envelope.id` |
+| `correlation_id` | `envelope.correlationId` (se conserva desde la solicitud HTTP) |
+| `type` | `envelope.type` |
+| `app_id` | `envelope.source` (`module-3`) |
+| `timestamp` | instante de publicación (epoch) |
+| `delivery_mode` | `2` (persistente) |
+
+### Publisher confirms y política ante fallos
+
+El canal se abre con `confirm_delivery()` y cada `basic_publish` usa
+`mandatory=True`:
+
+- Si el broker **no confirma** el mensaje (`NackError`) o el mensaje **no rutea
+  a ninguna cola** (`UnroutableError`, típico si los bindings de M2 no están),
+  la publicación se considera fallida. No se registra como publicada.
+- Ante un fallo (o una conexión caída) el publicador **descarta el canal, se
+  reconecta y reintenta** hasta `AMQP_PUBLISH_RETRIES` veces, con backoff
+  lineal (`AMQP_RETRY_BACKOFF_SECONDS`).
+- Si aun así no puede publicar, el envelope queda en un **buffer en memoria**
+  acotado (`AMQP_PENDING_MAX`) y se registra un **ERROR** con el evento completo
+  (`evento_no_publicado`, con `message_id`, routing key, `correlationId` y
+  payload). El buffer se reintenta en la siguiente publicación y al apagar.
+- El apagado de la aplicación (`lifespan`) cierra el publicador: intenta
+  publicar lo pendiente y cierra la conexión.
+
+> **Limitación conocida (ADR-0010).** El buffer es en memoria. Si el proceso
+> muere con eventos pendientes, se pierden; cerrar ese hueco requiere un
+> patrón outbox transaccional (tabla de salida + relay), fuera del alcance de
+> este issue. Lo que sí se garantiza es que la caída del broker **no** deja la
+> aplicación irrecuperable (se reconecta sola) y que el fallo **no es
+> silencioso** (ERROR con el evento completo).
+
+### Variables de entorno
+
+| Variable | Default | Qué hace |
+|---|---|---|
+| `EVENT_TRANSPORT` | `amqp` | `amqp` publica en el broker; `log` es el doble de prueba. |
+| `AMQP_URL` | `amqp://guest:guest@rabbitmq:5672/` | Host, puerto, vhost y credenciales. El vhost va al final: `amqp://usuario:clave@host:5672/mi-vhost`. Nunca en el repositorio. |
+| `AMQP_EXCHANGE` | `pubtube.events` | Exchange `topic` durable. |
+| `AMQP_HEARTBEAT_SECONDS` | `30` | Latido de la conexión. |
+| `AMQP_PUBLISH_RETRIES` | `3` | Intentos con reconexión antes de bufferizar. |
+| `AMQP_RETRY_BACKOFF_SECONDS` | `1.0` | Base del backoff lineal entre intentos. |
+| `AMQP_PENDING_MAX` | `100` | Tope del buffer en memoria. |
+
+### Cómo verificarlo
+
+Con `docker compose up`, el módulo publica en el RabbitMQ del compose. En la
+consola de administración (<http://localhost:15672>, `guest`/`guest`):
+
+1. **Exchanges** → `pubtube.events` debe existir como `topic` y `durable`.
+2. **Queues** → crear una cola de prueba y bindearla a `m3.publish.#`.
+3. Programar una publicación (`POST /api/publish/schedule`) y ver el mensaje en
+   *Queues → Get messages*: la routing key debe ser `m3.publish.scheduled` y el
+   mensaje debe seguir ahí tras reiniciar el broker (persistente).
+
+Prueba automática contra RabbitMQ real (la corre el CI; en local necesita un
+broker):
+
+```bash
+docker compose up -d rabbitmq
+AMQP_URL=amqp://guest:guest@localhost:5672/ RABBITMQ_INTEGRATION=1 \
+  pytest tests/test_event_transport.py -m integration -v
+```
+
+Sin `RABBITMQ_INTEGRATION=1` la prueba se salta sola; la suite normal usa
+`EVENT_TRANSPORT=log` y no necesita broker.
+
 ## Eventos que consumimos
 
 | Routing key | Emisor | Estado |
@@ -91,8 +203,18 @@ El mapeo completo clase ↔ códigos está en `ADR/0006-clasificacion-errores-re
 > documento: el catálogo §6.1 y el Doc 3 §2 son claros en que M3 **publica**
 > `publish.*` y consume `metadata.*`. No implementamos ese consumidor.
 
-## Estado de la conexión con el broker
+## Integración y despliegue
 
-`EVENT_TRANSPORT=log` por defecto: doble de prueba (Guía §5.1). Se cambia a
-`amqp` cuando Equipo B confirme que `pubtube.events` está operativo y con qué
-bindings. El cambio es de configuración, no de código.
+- **M2/M4:** necesitan el exchange `pubtube.events` con bindings `m3.publish.#`
+  (o por key exacta) y consumir con las routing keys de la tabla de arriba.
+- **Red de Compose:** el contenedor de M3 resuelve `rabbitmq` por el nombre del
+  servicio y usa el puerto `5672`. Para que M4 consuma, el `module3-api` debe
+  estar en la red interna de M2 (`module2-internal`) o M2/M4 en la de M3;
+  coordinar con M4 antes del despliegue integrado.
+- **Credenciales:** viven en `.env` (`AMQP_URL`), nunca en el repositorio. El
+  compose usa `guest`/`guest` solo para desarrollo local.
+
+> **Pendiente de coordinación (no resuelto en este repo):** confirmar con M2 el
+> exchange, los bindings y las credenciales definitivas, y con M4 la red del
+> compose y la prueba del canal interno. Este issue deja el transporte y las
+> routing keys listos de lado de M3.
