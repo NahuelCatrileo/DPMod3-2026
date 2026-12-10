@@ -39,8 +39,8 @@ Registre un cliente por cada sistema que llame a la API con
 `python scripts/generar_cliente.py --client-id <sistema>`, copie la línea
 `AUTH_CLIENTS=...` a su `.env` y entregue el `client_secret` a ese equipo por
 un canal privado. El gateway no necesita un cliente propio: reenvía el token
-de quien llama. El token se pide directo al módulo, porque el gateway todavía
-no expone esta ruta (ver *Puntos abiertos de contrato*):
+de quien llama. El token se pide en `POST /api/auth/token`, directo al módulo
+o a través del gateway, que publica esa ruta sin JWT:
 
 ```bash
 curl -X POST http://localhost:8000/api/auth/token \
@@ -148,8 +148,7 @@ cobertura**. El umbral de la DoD es 70 %.
 | US-C6 · Máquina de estados | 3 | **Completa** | — |
 | US-C3 · YouTube real | 8 | **En curso** (Sprint 3): OAuth listo (C3.1–C3.3), subida real con `videos.insert` reanudable (C3.5) y metadatos del M1 por REST (C3.4) | Archivo del video del M1 (C3.4), mapeo fino de errores (C3.6), pruebas y demo (C3.7–C3.8) |
 | US-C7 · Reintento manual | 3 | No iniciada | Sprint 4 |
-| Issue #11 · Cuentas de usuario y sesiones (pedido del Módulo 4) | — | **Completa en el módulo y verificada** (ADR-0009, `docs/pruebas-issue-11.md`) | Que el Equipo D integre el parche del gateway y que se acuerden HTTPS, CORS y cookies (`docs/gateway-auth-usuarios.md`) |
-| Issue · Eventos en RabbitMQ con routing keys `m3.publish.*` | — | **Completa del lado de M3** (ADR-0010, `docs/contratos/eventos.md`) | Que M2 confirme exchange, bindings y credenciales; que M4 conecte `module3-api` a `module2-internal` y valide `q.m4.experience` |
+| Issue #11 · Cuentas de usuario y sesiones (pedido del Módulo 4) | — | **Completa y verificada a través del gateway en la VPS** (2026-12-07, ADR-0009, `docs/pruebas-issue-11.md`) | Nada para cerrar el issue. Para el navegador: HTTPS (o `AUTH_COOKIE_SECURE=false` en la VPS) y CORS o mismo origen (`docs/gateway-auth-usuarios.md` §4) |
 
 **`failed` es terminal, `pending` no.** El reintento manual de una publicación
 fallida (US-C7) queda para el Sprint 4: `failed → pending` **no** está permitido
@@ -254,22 +253,26 @@ acta (Guía §5.4). No se resuelven por decisión unilateral.
 
 4. **Emisión de tokens (ADR-0007).** Confirmado que los emite este módulo.
    Probado contra la imagen del gateway `pubtube-mod4:develop`: acepta
-   nuestros tokens sin `user_id` (usa `sub`). Falta acordar con Equipo D:
-   - **Exponer `POST /api/auth/token` en el gateway.** Hoy no tiene esa ruta
-     y además exige JWT para llegar a ella, así que los clientes piden el
-     token directo al módulo, sin el rate limiting del gateway.
-   - **`aud`.** El gateway no la valida y rechaza los tokens que la traen; por
-     eso `JWT_AUDIENCE` queda vacío.
+   nuestros tokens sin `user_id` (usa `sub`). El gateway publica
+   `POST /api/auth/token` sin JWT y lo reenvía al módulo (verificado en la VPS
+   el 2026-12-07). Falta acordar con Equipo D:
+   - **`aud`.** Desde `baba783` el gateway la valida solo si se configura su
+     `JWT_AUDIENCE`; sin eso rechaza los tokens que la traen. Por eso nuestro
+     `JWT_AUDIENCE` queda vacío.
    - **Reloj.** El gateway valida `iat` sin margen: si su reloj va atrasado
      respecto del nuestro, un token recién emitido responde 401.
 
-5. **Rutas de sesión en el gateway (issue #11, ADR-0009).** El módulo ya
-   expone `register`, `login`, `me`, `refresh` y `logout`. Falta que el
-   gateway publique las cuatro primeras sin JWT y enrute las cinco. El parche,
-   probado contra la suite del gateway y de extremo a extremo, está en
-   [`docs/gateway-auth-usuarios.md`](docs/gateway-auth-usuarios.md). También
-   hay que acordar si la UI va bajo el mismo dominio que el gateway: si no,
-   hace falta CORS con credenciales y `AUTH_COOKIE_SAMESITE=none`.
+5. **Sesiones de usuario en el navegador (issue #11, ADR-0009).** El gateway
+   ya publica `register`, `login`, `me`, `refresh` y `logout`, y el flujo
+   completo funciona en la VPS. Para que funcione también en un navegador falta
+   acordar con Equipo D (detalle en
+   [`docs/gateway-auth-usuarios.md`](docs/gateway-auth-usuarios.md) §4):
+   - **HTTPS.** La VPS sirve por HTTP y la cookie de sesión es `Secure`, así
+     que el navegador no la guarda. Mientras no haya HTTPS:
+     `AUTH_COOKIE_SECURE=false` en el `.env` del módulo en la VPS.
+   - **Mismo origen o CORS.** Si la UI no se sirve bajo el mismo dominio que el
+     gateway, hace falta CORS con credenciales y `AUTH_COOKIE_SAMESITE=none`.
+     Hoy el gateway responde 401 al `OPTIONS` previo del navegador.
 
 6. **Eventos en el broker (issue de eventos, ADR-0010).** Del lado de M3 ya
    está todo: `EVENT_TRANSPORT=amqp` por defecto, exchange `pubtube.events`
@@ -303,6 +306,8 @@ app/
 
 - `docs/contratos/eventos.md` — envelope, eventos publicados y consumidos
 - `docs/contratos/rest.md` — endpoints y mapeo de códigos de error
+- `docs/contratos/openapi.json` — el mismo contrato en OpenAPI, para generar
+  tipos o un cliente sin levantar el módulo
 - `docs/contratos/estados-publicacion.md` — matriz de estados, decisión sobre
   `failed` y verificación contra el publicador mock (US-C6)
 - `docs/oauth-youtube.md` — configurar Google Cloud y conectar la cuenta de
