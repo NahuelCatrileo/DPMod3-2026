@@ -63,7 +63,7 @@ class FakeURLParameters:
 
 
 class FakeChannel:
-    def __init__(self, connection: "FakeConnection") -> None:
+    def __init__(self, connection: FakeConnection) -> None:
         self.connection = connection
         self.is_closed = False
         self.declared: list[dict] = []
@@ -88,7 +88,7 @@ class FakeChannel:
 
 
 class FakeConnection:
-    def __init__(self, params, broker: "FakeBroker") -> None:
+    def __init__(self, params, broker: FakeBroker) -> None:
         self.params = params
         self.broker = broker
         self.is_open = True
