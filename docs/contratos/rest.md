@@ -1,11 +1,15 @@
 # Contrato REST — Módulo 3 (Equipo C)
 
-Versión 1 · Sprint 1 · Última actualización: 2026-10-23
+Versión 2 · Sprint 3 · Última actualización: 2026-12-13
+
+> Versión 2 (ADR-0011): agrega `GET /api/publish` (historial para la
+> reconciliación del M4) y el campo `version` en `GET /api/publish/{id}/status`.
 
 El OpenAPI generado está en `http://localhost:8000/openapi.json` y la UI en
 `http://localhost:8000/docs`. La copia versionada es
-[`openapi.json`](openapi.json) (exportada el 2026-12-07 desde `dev`
-`a258765`): sirve para generar tipos o un cliente sin levantar el módulo.
+[`openapi.json`](openapi.json) (exportada el 2026-12-13 desde la rama
+`feat/contrato-historico-m4`): sirve para generar tipos o un cliente sin
+levantar el módulo.
 Exportarlo de nuevo en cada PR que toque una firma:
 
 ```bash
@@ -21,7 +25,8 @@ A través del gateway las rutas son las mismas, salvo la salud:
 | Método y ruta | Request | Response | Historia |
 |---|---|---|---|
 | `POST /api/publish/schedule` | `{ contentId, scheduleAt, timezone }` | `202 { publishId, state, scheduleAt, timezone, correlationId }` | US-C1 |
-| `GET /api/publish/{id}/status` | — | `200 { publishId, state, scheduleAt, timezone, attempts, youtubeVideoId?, lastError?, correlationId }` | US-C6 |
+| `GET /api/publish/{id}/status` | — | `200 { publishId, state, scheduleAt, timezone, attempts, youtubeVideoId?, lastError?, correlationId, version }` | US-C6, ADR-0011 |
+| `GET /api/publish` | query `from?`, `to?`, `state*`, `contentId?`, `correlationId?`, `ownerId?`, `cursor?`, `limit?` | `200 { items: [publicación], nextCursor, hasMore }` | ADR-0011 |
 | `GET /api/health` | — | `200 { status, data }` | — |
 | `POST /api/auth/token` | formulario `grant_type=client_credentials`, `client_id`, `client_secret` (o HTTP Basic) | `200 { access_token, token_type, expires_in }` | ADR-0007 |
 | `POST /api/auth/register` | `{ displayName, email, password }` (alias de `displayName`: `display_name`, `username`) | `201 { status, data: cuenta }` | ADR-0009 |
@@ -77,11 +82,12 @@ la respuesta es `403 UNAUTHORIZED` y la sesión no cambia. `register` y
 
 **Qué ve cada token en `/api/publish/*`:**
 
-| JWT | `POST /schedule` | `GET /{id}/status` |
-|---|---|---|
-| `kind: user` | Queda como dueño (`sub`) | Solo las suyas. La de otro: `404 CONTENT_NOT_FOUND` |
-| `kind: user` con `role: admin` | Queda como dueño (`sub`) | Todas |
-| `kind: service` | Queda como dueño (`sub`) | Todas, como antes |
+| JWT | `POST /schedule` | `GET /{id}/status` | `GET /api/publish` |
+|---|---|---|---|
+| `kind: user` | Queda como dueño (`sub`) | Solo las suyas. La de otro: `404 CONTENT_NOT_FOUND` | Solo las suyas |
+| `kind: user` con `role: admin` | Queda como dueño (`sub`) | Todas | Todas |
+| `kind: service` con `role: publish-reader` o `admin` | Queda como dueño (`sub`) | Todas | Todas |
+| Otro `kind: service` | Queda como dueño (`sub`) | Todas, como antes | `403 UNAUTHORIZED` |
 
 Un token sin `kind`, emitido antes de ese claim, es de usuario si trae
 `role: user` y de servicio en cualquier otro caso.
@@ -214,6 +220,68 @@ YouTube no cambian.
 { "status": "error", "code": "SCHEDULE_CONFLICT", "message": "..." }
 ```
 
+## Historial de publicaciones (ADR-0011)
+
+`GET /api/publish` devuelve las publicaciones ordenadas por `updatedAt` y,
+ante empate, por `publishId`. Es la consulta con la que otro módulo recupera
+lo que pasó antes de conectarse a los eventos o mientras estuvo caído.
+
+```http
+GET /api/publish?from=2026-12-01T00:00:00Z&state=published&state=failed&limit=100
+Authorization: Bearer <jwt>
+```
+
+```json
+{
+  "items": [
+    {
+      "publishId": "6f1c…",
+      "contentId": "c-001",
+      "ownerId": "3d2a…",
+      "state": "published",
+      "scheduleAt": "2026-12-12T18:00:00Z",
+      "timezone": "America/Santiago",
+      "attempts": 1,
+      "version": 3,
+      "youtubeVideoId": "6226af224c1",
+      "lastError": null,
+      "correlationId": "a9b0…",
+      "createdAt": "2026-12-12T17:00:00Z",
+      "updatedAt": "2026-12-12T18:00:02Z"
+    }
+  ],
+  "nextCursor": "eyJ1Ijoi…",
+  "hasMore": false
+}
+```
+
+| Parámetro | Significado |
+|---|---|
+| `from`, `to` | Rango sobre `updatedAt`: `from` incluido, `to` excluido. ISO-8601; sin offset se toma como UTC. |
+| `state` | Uno o más de `pending`, `publishing`, `published`, `failed`, `cancelled` (`state=a&state=b`). |
+| `contentId`, `correlationId` | Igualdad exacta. Juntos identifican la publicación de un evento `publish.*`. |
+| `ownerId` | Filtra por dueño. Con un token de usuario solo puede reducir el resultado a lo propio. |
+| `cursor` | El `nextCursor` de la respuesta anterior. Es opaco: no se arma a mano. |
+| `limit` | De 1 a 200. Por defecto, 50. |
+
+- **`ownerId`** es el `sub` del token que programó la publicación (el UUID de
+  la cuenta o el `client_id` del servicio). No viene del cuerpo de ninguna
+  petición y no cambia. Es `null` en las publicaciones anteriores a la
+  migración 0003.
+- **`version`** empieza en 1 y sube en 1 con cada cambio de estado, también
+  con los que no emiten evento (`publishing`, reintentos). Ante dos lecturas
+  de la misma publicación, vale la de `version` más alta.
+- **Paginación:** se pide con `cursor=nextCursor` mientras `hasMore` sea
+  `true`. Una publicación que cambia de estado después de entregada vuelve a
+  aparecer más adelante con su `version` nueva; ninguna se saltea.
+- **Sincronización continua:** el último `nextCursor` sirve para la próxima
+  consulta. Si no hubo cambios, la respuesta trae `items: []` y el mismo
+  cursor. `nextCursor` solo es `null` si no hubo resultados y no se mandó
+  cursor.
+
+Las reglas para combinar este historial con los eventos están en
+[`eventos.md`](eventos.md) → «Identificar y reconciliar publicaciones».
+
 ## Semántica de `GET /status` con reintentos (US-C5)
 
 El esquema no cambia; sí cambia qué combinación de valores puede aparecer:
@@ -253,6 +321,8 @@ para errores transitorios y `PUBLISH_QUOTA_RETRY_SECONDS` (3600 s) para
 | `GET /api/auth/me` con un JWT válido que no es de usuario (`kind: service`) | 403 | `UNAUTHORIZED` |
 | `GET /api/auth/me` de una cuenta borrada o desactivada | 401 | `UNAUTHORIZED` |
 | `GET /api/publish/{id}/status` de otro usuario (token `role: user`) | 404 | `CONTENT_NOT_FOUND` |
+| `GET /api/publish` con un token de servicio sin `role: publish-reader` ni `admin` | 403 | `UNAUTHORIZED` |
+| `GET /api/publish` con `cursor` alterado, `state` desconocido, fecha mal formada o `limit` fuera de 1–200 | 422 | `INVALID_METADATA` |
 | `/oauth2/*` con un JWT válido pero sin `role: admin` | 403 | `UNAUTHORIZED` |
 | Callback con `state` desconocido, vencido o ya usado; consentimiento rechazado (`error=access_denied`); código rechazado por Google; sin `youtube.upload` o sin refresh token | 400 | `OAUTH_ERROR` |
 | `POST /oauth2/refresh` sin cuenta conectada, o Google rechazó el refresh token (`invalid_grant`) | 409 | `OAUTH_ERROR` |
