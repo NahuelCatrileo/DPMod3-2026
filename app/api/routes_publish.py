@@ -5,21 +5,25 @@ Rutas y códigos según Guía Técnica §5. No los cambien sin §5.4.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, status
+from fastapi import APIRouter, Depends, Header, Query, status
 from sqlalchemy.orm import Session
 
-from app.api.auth import owner_scope, require_jwt
+from app.api.auth import history_scope, owner_scope, require_jwt
 from app.api.schemas import (
     ErrorResponse,
+    PublicationItem,
+    PublicationPage,
     ScheduleRequest,
     ScheduleResponse,
     StatusResponse,
 )
 from app.domain.errors import PublicationNotFoundError
+from app.domain.states import PublishState
 from app.infra.db import get_session
-from app.services import scheduling
+from app.services import history, scheduling
 
 # Todas las rutas de publicación exigen un JWT válido (ADR-0005).
 router = APIRouter(
@@ -92,4 +96,77 @@ def get_status(
         youtubeVideoId=publication.youtube_video_id,
         lastError=publication.last_error,
         correlationId=publication.correlation_id,
+        version=publication.version,
+    )
+
+
+@router.get(
+    "",
+    response_model=PublicationPage,
+    responses={
+        403: {"model": ErrorResponse, "description": "UNAUTHORIZED (servicio sin publish-reader)"},
+        422: {"model": ErrorResponse, "description": "INVALID_METADATA (filtro o cursor inválido)"},
+    },
+    summary="Historial de publicaciones para la reconciliación (ADR-0011)",
+)
+def list_publications(
+    session: Session = Depends(get_session),
+    claims: dict[str, Any] = Depends(require_jwt),
+    updated_from: datetime | None = Query(
+        default=None,
+        alias="from",
+        description="`updatedAt` desde (incluido). ISO-8601; sin offset se toma como UTC.",
+    ),
+    updated_to: datetime | None = Query(
+        default=None,
+        alias="to",
+        description="`updatedAt` hasta (excluido). ISO-8601; sin offset se toma como UTC.",
+    ),
+    state: list[PublishState] | None = Query(
+        default=None, description="Uno o más estados: `state=pending&state=failed`."
+    ),
+    content_id: str | None = Query(default=None, alias="contentId", max_length=64),
+    correlation_id: str | None = Query(default=None, alias="correlationId", max_length=36),
+    owner_id: str | None = Query(
+        default=None,
+        alias="ownerId",
+        max_length=255,
+        description="Con un token de usuario solo puede reducir el resultado a lo propio.",
+    ),
+    cursor: str | None = Query(default=None, max_length=512),
+    limit: int = Query(default=history.DEFAULT_LIMIT, ge=1, le=history.MAX_LIMIT),
+) -> PublicationPage:
+    page = history.list_publications(
+        session,
+        owner_id=history_scope(claims),
+        updated_from=updated_from,
+        updated_to=updated_to,
+        states=state,
+        content_id=content_id,
+        correlation_id=correlation_id,
+        owner_filter=owner_id,
+        cursor=cursor,
+        limit=limit,
+    )
+    return PublicationPage(
+        items=[
+            PublicationItem(
+                publishId=p.id,
+                contentId=p.content_id,
+                ownerId=p.owner_id,
+                state=p.state,
+                scheduleAt=p.schedule_at,
+                timezone=p.timezone,
+                attempts=p.attempts,
+                version=p.version,
+                youtubeVideoId=p.youtube_video_id,
+                lastError=p.last_error,
+                correlationId=p.correlation_id,
+                createdAt=p.created_at,
+                updatedAt=p.updated_at,
+            )
+            for p in page.items
+        ],
+        nextCursor=page.next_cursor,
+        hasMore=page.has_more,
     )

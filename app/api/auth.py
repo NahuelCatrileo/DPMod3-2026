@@ -127,3 +127,28 @@ def owner_scope(claims: dict[str, Any]) -> str | None:
     if token_kind(claims) == KIND_USER and claims.get("role") != ADMIN_ROLE:
         return claims["sub"]
     return None
+
+
+# Rol del cliente de servicio que puede listar las publicaciones de todos los
+# usuarios en GET /api/publish (ADR-0011). Es el que usa el Módulo 4 para
+# reconstruir su proyección; se asigna en AUTH_CLIENTS.
+PUBLISH_READER_ROLE = "publish-reader"
+
+
+def history_scope(claims: dict[str, Any]) -> str | None:
+    """Dueño al que se limita GET /api/publish, o None si ve todo (ADR-0011).
+
+    - Usuario: solo lo suyo; con `role: admin`, todo.
+    - Servicio con `role: publish-reader` o `admin`: todo.
+    - Cualquier otro servicio: 403. A diferencia de `/status`, que consulta
+      una publicación cuyo id ya se conoce, el listado entrega datos de todos
+      los usuarios, así que no alcanza con ser un sistema registrado.
+    """
+    if token_kind(claims) == KIND_USER:
+        return owner_scope(claims)
+    if claims.get("role") in (PUBLISH_READER_ROLE, ADMIN_ROLE):
+        return None
+    raise ForbiddenError(
+        "Listar publicaciones requiere un token de usuario o un token de servicio "
+        f"con role '{PUBLISH_READER_ROLE}'."
+    )
