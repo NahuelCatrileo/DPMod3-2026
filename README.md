@@ -315,6 +315,9 @@ app/
 - `docs/gateway-auth-usuarios.md` — sesiones de usuario a través del gateway:
   cambios para el Equipo D, uso desde el frontend y criterios de extremo a
   extremo (issue #11)
+- `docs/integracion-m4-publicaciones.md` — contrato de publicaciones para el
+  Equipo D: eventos, historial (`GET /api/publish`), reconciliación y
+  autenticación (ADR-0011). Pruebas en `docs/pruebas-contrato-m4.md`
 - `scrum/actas/` — actas de sprint, con las decisiones registradas
 - `ADR/` — decisiones con alternativas evaluadas
 - `USO-IA.md` — declaración de uso de IA generativa (Anexo D)

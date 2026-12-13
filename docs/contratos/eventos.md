@@ -203,6 +203,45 @@ Sin `RABBITMQ_INTEGRATION=1` la prueba se salta sola; la suite normal usa
 > documento: el catálogo §6.1 y el Doc 3 §2 son claros en que M3 **publica**
 > `publish.*` y consume `metadata.*`. No implementamos ese consumidor.
 
+## Identificar y reconciliar publicaciones (ADR-0011)
+
+Los payloads de arriba **no cambian**. Agregar `publishId`, `ownerId`,
+`status` y `sequence` está propuesto por §5.4; mientras tanto, un consumidor
+(M4) obtiene esos datos de `GET /api/publish` (ver
+[`rest.md`](rest.md) → «Historial de publicaciones»).
+
+### De un evento a su publicación y su dueño
+
+Un contenido tiene a lo sumo **una** publicación activa (`pending` o
+`publishing`) y todos los eventos de una publicación llevan su
+`correlationId`. Por eso `payload.contentId` + `correlationId` del envelope
+identifican la publicación:
+
+```http
+GET /api/publish?contentId=<payload.contentId>&correlationId=<correlationId>
+Authorization: Bearer <token de servicio con role publish-reader>
+```
+
+La respuesta trae `publishId`, `ownerId`, `state` y `version`. Si trae más de
+una fila (un cliente reutilizó el mismo `X-Correlation-Id` para el mismo
+contenido), corresponde la de `createdAt` anterior más cercana al `timestamp`
+del evento.
+
+### Reglas
+
+| Caso | Cómo se resuelve |
+|---|---|
+| Evento repetido | Deduplicar por `envelope.id` (también viaja como `message_id` AMQP). Un reenvío desde el buffer de M3 conserva el `id`. |
+| Eventos fuera de orden | Cada publicación emite un solo `publish.scheduled` y a lo sumo **un** evento final: `publish.completed` o `publish.failed`, nunca los dos. El final gana siempre: un `scheduled` que llega después de un final no cambia la proyección. |
+| Estado actual | Vale la `version` más alta de la API. El orden nunca se decide por la hora de recepción. |
+| Varios intentos | Los reintentos no emiten eventos. `publish.failed.attempt` dice cuántos intentos se consumieron; la API muestra `attempts` en cualquier momento. |
+| Huecos de `version` | Normales: `publishing` y los reintentos suben la versión sin emitir evento. |
+| Reprogramación | No existe. Para cambiar la hora se cancela y se programa de nuevo, y eso crea otro `publishId`. |
+| Cancelación | `cancelled` es un estado final, pero hoy no tiene endpoint ni evento (US-C2). Cuando exista, se verá en la API como `state: cancelled`. |
+| Cambio de dueño | No se permite: `ownerId` se fija al programar. |
+| Publicaciones borradas | No se borran filas; los estados finales quedan en el historial. |
+| Publicaciones anteriores a M4 o perdidas en una caída | Recorrer `GET /api/publish` con el cursor desde el principio (o desde el último `nextCursor` guardado) y aplicar cada fila si su `version` es mayor que la de la proyección. |
+
 ## Integración y despliegue
 
 - **M2/M4:** necesitan el exchange `pubtube.events` con bindings `m3.publish.#`

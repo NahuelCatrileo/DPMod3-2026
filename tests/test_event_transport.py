@@ -343,6 +343,22 @@ def test_la_siguiente_publicacion_reenvia_lo_pendiente(broker):
     assert rutas == ["m3.publish.scheduled", "m3.publish.completed"]
 
 
+def test_un_reenvio_conserva_el_id_para_deduplicar(broker):
+    """ADR-0011: el consumidor deduplica por `id` (y `message_id`). Un evento
+    reenviado desde el buffer sale con el mismo cuerpo y el mismo id."""
+    broker.fail_publishes = 99
+    publicador = _publicador(publish_retries=1)
+    envelope = _envelope("publish.scheduled", "corr-reenvio")
+
+    publicador.publish(envelope)
+    broker.fail_publishes = 0
+    publicador.publish(_envelope("publish.completed", "corr-otro"))
+
+    reenviado = broker.publicadas()[0]
+    assert reenviado["properties"].kwargs["message_id"] == envelope["id"]
+    assert json.loads(reenviado["body"].decode("utf-8")) == envelope
+
+
 def test_el_buffer_es_acotado(broker):
     broker.fail_publishes = 99
     publicador = _publicador(publish_retries=1, pending_max=2)

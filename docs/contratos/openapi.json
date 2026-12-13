@@ -157,6 +157,205 @@
         }
       }
     },
+    "/api/publish": {
+      "get": {
+        "tags": [
+          "publish"
+        ],
+        "summary": "Historial de publicaciones para la reconciliación (ADR-0011)",
+        "operationId": "list_publications_api_publish_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`updatedAt` desde (incluido). ISO-8601; sin offset se toma como UTC.",
+              "title": "From"
+            },
+            "description": "`updatedAt` desde (incluido). ISO-8601; sin offset se toma como UTC."
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`updatedAt` hasta (excluido). ISO-8601; sin offset se toma como UTC.",
+              "title": "To"
+            },
+            "description": "`updatedAt` hasta (excluido). ISO-8601; sin offset se toma como UTC."
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PublishState"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Uno o más estados: `state=pending&state=failed`.",
+              "title": "State"
+            },
+            "description": "Uno o más estados: `state=pending&state=failed`."
+          },
+          {
+            "name": "contentId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Contentid"
+            }
+          },
+          {
+            "name": "correlationId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 36
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Correlationid"
+            }
+          },
+          {
+            "name": "ownerId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 255
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Con un token de usuario solo puede reducir el resultado a lo propio.",
+              "title": "Ownerid"
+            },
+            "description": "Con un token de usuario solo puede reducir el resultado a lo propio."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 512
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicationPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "UNAUTHORIZED (servicio sin publish-reader)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID_METADATA (filtro o cursor inválido)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/auth/token": {
       "post": {
         "tags": [
@@ -860,7 +1059,6 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
                   "type": "object",
                   "title": "Response Health Health Get"
                 }
@@ -1140,6 +1338,145 @@
         ],
         "title": "LoginRequest"
       },
+      "PublicationItem": {
+        "properties": {
+          "publishId": {
+            "type": "string",
+            "title": "Publishid"
+          },
+          "contentId": {
+            "type": "string",
+            "title": "Contentid"
+          },
+          "ownerId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ownerid"
+          },
+          "state": {
+            "type": "string",
+            "title": "State"
+          },
+          "scheduleAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Scheduleat"
+          },
+          "timezone": {
+            "type": "string",
+            "title": "Timezone"
+          },
+          "attempts": {
+            "type": "integer",
+            "title": "Attempts"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "youtubeVideoId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Youtubevideoid"
+          },
+          "lastError": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lasterror"
+          },
+          "correlationId": {
+            "type": "string",
+            "title": "Correlationid"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Createdat"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updatedat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "publishId",
+          "contentId",
+          "state",
+          "scheduleAt",
+          "timezone",
+          "attempts",
+          "version",
+          "correlationId",
+          "createdAt",
+          "updatedAt"
+        ],
+        "title": "PublicationItem",
+        "description": "Una publicación en GET /api/publish (ADR-0011)."
+      },
+      "PublicationPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PublicationItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextcursor"
+          },
+          "hasMore": {
+            "type": "boolean",
+            "title": "Hasmore"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "hasMore"
+        ],
+        "title": "PublicationPage",
+        "description": "Página de GET /api/publish, ordenada por `updatedAt` y `publishId`."
+      },
+      "PublishState": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "publishing",
+          "published",
+          "failed",
+          "cancelled"
+        ],
+        "title": "PublishState"
+      },
       "RegisterRequest": {
         "properties": {
           "displayName": {
@@ -1298,6 +1635,10 @@
           "correlationId": {
             "type": "string",
             "title": "Correlationid"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
           }
         },
         "type": "object",
@@ -1307,7 +1648,8 @@
           "scheduleAt",
           "timezone",
           "attempts",
-          "correlationId"
+          "correlationId",
+          "version"
         ],
         "title": "StatusResponse",
         "description": "GET /api/publish/{id}/status — Guía Técnica §5"
@@ -1359,13 +1701,6 @@
           "type": {
             "type": "string",
             "title": "Error Type"
-          },
-          "input": {
-            "title": "Input"
-          },
-          "ctx": {
-            "type": "object",
-            "title": "Context"
           }
         },
         "type": "object",

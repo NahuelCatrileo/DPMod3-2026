@@ -93,6 +93,9 @@ def transition_conditionally(
         .values(
             state=new_state.value,
             updated_at=datetime.now(dt_timezone.utc),
+            # ADR-0011: se incrementa en el mismo UPDATE condicional, así dos
+            # ejecuciones nunca escriben la misma versión.
+            version=Publication.version + 1,
             **values,
         )
     )

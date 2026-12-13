@@ -51,6 +51,41 @@ class StatusResponse(BaseModel):
     youtubeVideoId: str | None = None
     lastError: str | None = None
     correlationId: str
+    # ADR-0011: sube con cada cambio de estado. Ante dos lecturas de la misma
+    # publicación, vale la de versión más alta.
+    version: int
+
+
+class PublicationItem(BaseModel):
+    """Una publicación en GET /api/publish (ADR-0011)."""
+
+    publishId: str
+    contentId: str
+    # `sub` del token que la programó: el id de la cuenta o el client_id del
+    # servicio. Nunca viene del cuerpo de una petición. `null` en las
+    # publicaciones anteriores a la migración 0003.
+    ownerId: str | None = None
+    state: str
+    scheduleAt: datetime
+    timezone: str
+    attempts: int
+    version: int
+    youtubeVideoId: str | None = None
+    lastError: str | None = None
+    correlationId: str
+    createdAt: datetime
+    updatedAt: datetime
+
+
+class PublicationPage(BaseModel):
+    """Página de GET /api/publish, ordenada por `updatedAt` y `publishId`."""
+
+    items: list[PublicationItem]
+    # Se manda tal cual en `cursor` para pedir lo siguiente. También es el
+    # punto desde el que retomar la próxima reconciliación. Solo es `null` si
+    # no hubo resultados y no se mandó cursor.
+    nextCursor: str | None = None
+    hasMore: bool
 
 
 class ErrorResponse(BaseModel):

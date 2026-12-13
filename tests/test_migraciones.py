@@ -88,3 +88,25 @@ def test_0004_se_puede_revertir(tmp_path):
         sesion = conn.execute(text("SELECT user_id FROM refresh_token")).one()
     assert tuple(user) == (USER_ID, "ana@example.com", "ana")
     assert sesion.user_id == USER_ID
+
+
+def test_0005_las_publicaciones_existentes_empiezan_en_version_1(tmp_path):
+    engine = _base_en_0003(tmp_path)
+
+    _migrar(engine, command.upgrade, "head")
+
+    with Session(engine) as s:
+        assert s.get(Publication, "pub-1").version == 1
+
+
+def test_0005_se_puede_revertir(tmp_path):
+    engine = _base_en_0003(tmp_path)
+    _migrar(engine, command.upgrade, "head")
+
+    _migrar(engine, command.downgrade, "0004")
+
+    with engine.connect() as conn:
+        columnas = {c[1] for c in conn.execute(text("PRAGMA table_info(publication)"))}
+        publicacion = conn.execute(text("SELECT id, owner_id FROM publication")).one()
+    assert "version" not in columnas
+    assert tuple(publicacion) == ("pub-1", USER_ID)

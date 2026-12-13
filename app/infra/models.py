@@ -13,7 +13,7 @@ import uuid
 from datetime import datetime
 from datetime import timezone as dt_timezone
 
-from sqlalchemy import Boolean, ForeignKey, Integer, String, Text, Uuid
+from sqlalchemy import Boolean, ForeignKey, Index, Integer, String, Text, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.domain.states import PublishState
@@ -53,12 +53,22 @@ class Publication(Base):
     # servicio (ADR-0009). Con un token de usuario solo se ven las propias.
     # NULL en las filas anteriores a la migración 0003.
     owner_id: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
+    # Sube en 1 con cada cambio de estado, en el mismo UPDATE condicional que
+    # lo escribe (app/services/transitions.py). Ordena los cambios de una
+    # publicación sin depender de relojes: ante dos lecturas, vale la de
+    # `version` más alta (ADR-0011). Empieza en 1 al programarla.
+    version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default="1"
+    )
     created_at: Mapped[datetime] = mapped_column(
         UtcDateTime, nullable=False, default=_utcnow
     )
     updated_at: Mapped[datetime] = mapped_column(
         UtcDateTime, nullable=False, default=_utcnow, onupdate=_utcnow
     )
+
+    # Orden y cursor de GET /api/publish (migración 0005).
+    __table_args__ = (Index("ix_publication_updated_at_id", "updated_at", "id"),)
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"<Publication {self.id} content={self.content_id} state={self.state}>"
