@@ -78,9 +78,12 @@ SINSUB="$(echo "$tokens" | sed -n 2p)"
 
 modulo() {  # imagen
   docker rm -f module3-api >/dev/null 2>&1 || true
-  # AUTH_COOKIE_SECURE=false: la prueba va por HTTP, igual que la VPS hoy.
+  # AUTH_COOKIE_SECURE=false: la prueba va por HTTP y curl no guarda una
+  # cookie Secure que llega por HTTP. Desde feature/fix-m3-auth-gateway-
+  # compatibility el módulo no arranca con esa combinación y APP_ENV=prod
+  # (config.py), así que la prueba corre con APP_ENV=dev.
   docker run -d --name module3-api --network $NET \
-    -e APP_ENV=prod -e DATABASE_URL=$DBURL -e JWT_SECRET_KEY="$KEY" \
+    -e APP_ENV=dev -e DATABASE_URL=$DBURL -e JWT_SECRET_KEY="$KEY" \
     -e AUTH_CLIENTS="$AUTH_CLIENTS" -e AUTH_COOKIE_SECURE=false \
     -e AUTH_ALLOWED_ORIGINS=https://pubtube.example \
     -e PUBLISHER_MODE=mock -e EVENT_TRANSPORT=log -e MOCK_LATENCY_SECONDS=0 \

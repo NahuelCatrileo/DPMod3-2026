@@ -15,31 +15,26 @@ from datetime import datetime, timedelta, timezone
 
 import jwt
 
-from app.config import get_settings
+from app.config import get_settings, jwt_key_is_insecure
 
 # Rol por defecto de una cuenta de usuario (ADR-0009). Ningún cliente de
 # servicio puede tenerlo (config.AuthClient), así no se confunden.
 USER_ROLE = "user"
 
 # Claim `kind` (ADR-0009): un usuario solo ve las publicaciones que programó
-# él; un servicio conserva el acceso de ADR-0005.
+# él; un servicio conserva el acceso de ADR-0005. dashboard-api y
+# notifications-service del M4 exigen `kind: user` y, el segundo, un `sub` UUID.
 KIND_USER = "user"
 KIND_SERVICE = "service"
-
-# Valores de ejemplo de config.py y .env.example: son públicos, así que
-# firmar con ellos equivale a publicar la clave.
-_CLAVES_DE_EJEMPLO = frozenset({"cambiame-en-.env", "genere-uno-con-openssl-rand-hex-32"})
-# RFC 7518 §3.2: la clave de HS256 debe tener al menos 256 bits.
-_LARGO_MINIMO_CLAVE = 32
 
 
 def sign_access_token(sub: str, role: str, kind: str) -> tuple[str, int, str]:
     """Devuelve (token, segundos de vigencia, jti)."""
     settings = get_settings()
     clave = settings.JWT_SECRET_KEY
-    if settings.APP_ENV == "prod" and (
-        clave in _CLAVES_DE_EJEMPLO or len(clave.encode()) < _LARGO_MINIMO_CLAVE
-    ):
+    # La configuración ya lo impide al arrancar con APP_ENV=prod (config.py);
+    # se repite aquí por si alguien cambia los settings en caliente.
+    if settings.APP_ENV == "prod" and jwt_key_is_insecure(clave):
         raise RuntimeError(
             "JWT_SECRET_KEY no sirve para producción: genere una con openssl rand -hex 32"
         )
