@@ -6,12 +6,51 @@ deben poder sobrescribirse desde .env / docker-compose.
 
 import json
 from functools import lru_cache
+from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from app.domain.errors import ErrorCode
+
+# Los JWT se firman con una clave compartida con el Módulo 4 (gateway,
+# dashboard-api y notifications-service), así que solo sirven algoritmos HMAC.
+# Una lista cerrada evita, además, que un JWT_ALGORITHM=none emita tokens sin
+# firma.
+JWT_HMAC_ALGORITHMS = frozenset({"HS256", "HS384", "HS512"})
+# Valores de ejemplo de este archivo y de .env.example: son públicos, así que
+# firmar con ellos equivale a publicar la clave.
+JWT_EXAMPLE_KEYS = frozenset({"cambiame-en-.env", "genere-uno-con-openssl-rand-hex-32"})
+# RFC 7518 §3.2: la clave de HS256 debe tener al menos 256 bits.
+JWT_MIN_KEY_BYTES = 32
+
+
+def jwt_key_is_insecure(key: str) -> bool:
+    """La clave es un valor de ejemplo o tiene menos de 256 bits."""
+    return key in JWT_EXAMPLE_KEYS or len(key.encode()) < JWT_MIN_KEY_BYTES
+
+
+def read_secret_file(path: str) -> str:
+    """Lee un secreto de Docker con la misma regla que el Módulo 4.
+
+    El gateway, dashboard-api y notifications-service hacen
+    `Path(JWT_SECRET_FILE).read_text(encoding="utf-8").strip()`. Si este módulo
+    leyera el archivo de otra forma (por ejemplo con `$(cat ...)`, que solo
+    quita los saltos de línea finales), un archivo con CRLF o espacios
+    terminaría en dos claves distintas y el gateway rechazaría todos los tokens.
+    """
+    try:
+        secret = Path(path).read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError) as exc:
+        # Solo el tipo de error: nunca el contenido del archivo.
+        raise ValueError(
+            f"No se pudo leer JWT_SECRET_FILE={path} ({type(exc).__name__}). "
+            "Revise que exista y que el usuario del contenedor (app, uid 999) pueda leerlo."
+        ) from exc
+    if not secret:
+        raise ValueError(f"JWT_SECRET_FILE={path} está vacío.")
+    return secret
 
 
 class AuthClient(BaseModel):
@@ -38,6 +77,9 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
+        # Un error de configuración no debe copiar al log los valores que
+        # recibió: entre ellos están JWT_SECRET_KEY, DATABASE_URL y AUTH_CLIENTS.
+        hide_input_in_errors=True,
     )
 
     # --- Identidad del módulo -------------------------------------------
@@ -134,14 +176,23 @@ class Settings(BaseSettings):
 
     # --- Autenticación de la API con JWT (ADR-0005) ------------------------
     # Los tokens los emite este módulo (ADR-0007) y los verifican el API
-    # Gateway (Equipo D, US-D1) y este módulo, con la misma clave compartida
-    # (en el gateway se llama JWT_SECRET). El default no sirve fuera de
-    # desarrollo: en .env va uno generado con `openssl rand -hex 32`.
+    # Gateway (Equipo D, US-D1), dashboard-api, notifications-service y este
+    # módulo, con la misma clave compartida (en el M4 se llama JWT_SECRET o se
+    # lee de JWT_SECRET_FILE). El default no sirve fuera de desarrollo: en .env
+    # va uno generado con `openssl rand -hex 32`, y con APP_ENV=prod el módulo
+    # no arranca con una clave de ejemplo o corta.
     JWT_SECRET_KEY: str = "cambiame-en-.env"
+    # Ruta a un archivo con la clave, como el Docker Secret `jwt_secret` del
+    # M4 (/run/secrets/jwt_secret). Si se define, reemplaza a JWT_SECRET_KEY y
+    # se lee igual que en el M4: UTF-8 y sin espacios ni saltos de línea en los
+    # extremos.
+    JWT_SECRET_FILE: str | None = None
     JWT_ALGORITHM: str = "HS256"
-    # Si se completan, el token debe traer exactamente estos `iss` / `aud`.
-    # JWT_AUDIENCE va vacío mientras el gateway no valide `aud`: PyJWT
-    # rechaza un token con `aud` si quien lo verifica no espera ninguna.
+    # Si se completan, el token debe traer exactamente estos `iss` / `aud`, y
+    # este módulo los pone en cada token que emite. Tienen que valer lo mismo
+    # aquí y en el gateway, dashboard-api y notifications-service: con PyJWT,
+    # quien espera un `aud` rechaza un token sin él, y quien no espera ninguno
+    # rechaza un token que lo trae.
     JWT_ISSUER: str | None = None
     JWT_AUDIENCE: str | None = None
     # Tolerancia de reloj entre el gateway y este módulo, en segundos.
@@ -160,9 +211,14 @@ class Settings(BaseSettings):
     # plazo: una sesión que no se usa en ese tiempo se cierra sola.
     AUTH_REFRESH_TOKEN_DAYS: int = Field(default=7, ge=1, le=90)
     # Atributos de la cookie del refresh token. Secure exige HTTPS; los
-    # navegadores la aceptan también en http://localhost. Con "strict" el
-    # navegador no la manda desde otro sitio, así que nadie puede forzar un
-    # refresh o un logout con CSRF. Si la UI queda en un dominio distinto del
+    # navegadores la aceptan también en http://localhost. Un navegador
+    # descarta una cookie Secure que llega por HTTP desde otro host: por eso
+    # el despliegue necesita HTTPS en el borde (NGINX), y con APP_ENV=prod el
+    # módulo no arranca con AUTH_COOKIE_SECURE=false. Desactivarla solo sirve
+    # para desarrollo local, con APP_ENV=dev o test.
+    # Con "strict" el navegador no la manda desde otro sitio (otro dominio
+    # registrable o esquema; el puerto no cuenta), así que nadie puede forzar
+    # un refresh o un logout con CSRF. Si la UI queda en un sitio distinto del
     # gateway hace falta "none", que a su vez exige Secure.
     AUTH_COOKIE_SECURE: bool = True
     AUTH_COOKIE_SAMESITE: Literal["strict", "lax", "none"] = "strict"
@@ -187,6 +243,41 @@ class Settings(BaseSettings):
         if isinstance(value, str):
             return json.loads(value) if value.strip() else {}
         return value
+
+    @field_validator("JWT_ALGORITHM")
+    @classmethod
+    def _algoritmo_hmac(cls, value: str) -> str:
+        if value not in JWT_HMAC_ALGORITHMS:
+            raise ValueError(
+                "JWT_ALGORITHM debe ser uno de " + ", ".join(sorted(JWT_HMAC_ALGORITHMS))
+                + ": la clave es un secreto compartido con el Módulo 4."
+            )
+        return value
+
+    @model_validator(mode="after")
+    def _clave_y_cookie_seguras(self) -> "Settings":
+        if self.JWT_SECRET_FILE:
+            self.JWT_SECRET_KEY = read_secret_file(self.JWT_SECRET_FILE)
+
+        # SameSite=None sin Secure: los navegadores rechazan la cookie en
+        # cualquier entorno, también en localhost.
+        if self.AUTH_COOKIE_SAMESITE == "none" and not self.AUTH_COOKIE_SECURE:
+            raise ValueError("AUTH_COOKIE_SAMESITE=none exige AUTH_COOKIE_SECURE=true.")
+
+        if self.APP_ENV == "prod":
+            # Se revisa al arrancar y no solo al firmar: con una clave pública
+            # cualquiera podría fabricar tokens que este módulo aceptaría.
+            if jwt_key_is_insecure(self.JWT_SECRET_KEY):
+                raise ValueError(
+                    "Con APP_ENV=prod la clave JWT no puede ser un valor de ejemplo ni "
+                    "tener menos de 32 bytes: genere una con openssl rand -hex 32."
+                )
+            if not self.AUTH_COOKIE_SECURE:
+                raise ValueError(
+                    "Con APP_ENV=prod la cookie de sesión debe ser Secure: sirva el "
+                    "gateway por HTTPS. AUTH_COOKIE_SECURE=false solo vale con APP_ENV=dev o test."
+                )
+        return self
 
 
 @lru_cache

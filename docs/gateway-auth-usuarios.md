@@ -190,9 +190,16 @@ Si la UI queda en otro sitio, hacen falta cuatro cosas:
 - **En el Módulo 3:** `AUTH_COOKIE_SAMESITE=none`, HTTPS (`Secure`) y
   `AUTH_ALLOWED_ORIGINS` con el mismo origen de la UI.
 - **En la UI:** `credentials: 'include'` en `refresh` y `logout`.
-- **Mientras no haya HTTPS:** `AUTH_COOKIE_SECURE=false`. El navegador
-  descarta una cookie `Secure` que llega por HTTP desde un host que no es
-  `localhost`.
+- **HTTPS es obligatorio.** El navegador descarta una cookie `Secure` que
+  llega por HTTP desde un host que no es `localhost`. Desde ADR-0012 el módulo
+  no arranca con `AUTH_COOKIE_SECURE=false` y `APP_ENV=prod`; esa combinación
+  queda para pruebas con `APP_ENV=dev`.
+
+> **Estado al 2026-12-14.** La UI ya se sirve bajo el mismo origen que el
+> gateway (`http://168.129.179.107`, NGINX con `/` y `/api`), así que CORS no
+> interviene y `SameSite=strict` sirve tal cual. Lo único que falta es HTTPS.
+> El diagnóstico completo, con las matrices de compatibilidad, está en
+> [`compatibilidad-auth-gateway.md`](compatibilidad-auth-gateway.md).
 
 ### 5. Rate limiting (integrado)
 

@@ -34,6 +34,10 @@ Documentación interactiva: <http://localhost:8000/docs>
 Las rutas `/api/publish/*` exigen `Authorization: Bearer <jwt>` (ADR-0005).
 Los tokens los emite este módulo (ADR-0007) y el API Gateway los valida, así
 que `JWT_SECRET_KEY` debe tener el mismo valor que `JWT_SECRET` del gateway.
+Detrás del M4 conviene `JWT_SECRET_FILE=/run/secrets/jwt_secret`, que lee el
+Docker Secret con la misma regla que el gateway (ADR-0012). La compatibilidad
+con el M4 y la UI está en
+[`docs/compatibilidad-auth-gateway.md`](docs/compatibilidad-auth-gateway.md).
 
 Registre un cliente por cada sistema que llame a la API con
 `python scripts/generar_cliente.py --client-id <sistema>`, copie la línea
@@ -120,14 +124,16 @@ cobertura**. El umbral de la DoD es 70 %.
 | `AMQP_PENDING_MAX` | int ≥ 1 | ADR-0010. Tope del buffer en memoria de eventos sin publicar. |
 | `SCHEDULER_ENABLED` | bool | Apagar en tests. |
 | `SCHEDULER_MISFIRE_GRACE_SECONDS` | int | Margen para ejecutar jobs atrasados tras un reinicio. |
-| `JWT_SECRET_KEY` | `openssl rand -hex 32` | ADR-0005 y ADR-0007. Firma y verifica los JWT. Mismo valor que `JWT_SECRET` del gateway. Con `APP_ENV=prod` el módulo no firma con el valor de ejemplo ni con una clave de menos de 32 bytes. |
+| `JWT_SECRET_KEY` | `openssl rand -hex 32` | ADR-0005 y ADR-0007. Firma y verifica los JWT. Mismo valor que el secreto `jwt_secret` del M4. Con `APP_ENV=prod` el módulo no arranca con el valor de ejemplo ni con una clave de menos de 32 bytes (ADR-0012). |
+| `JWT_SECRET_FILE` | ruta | ADR-0012. Archivo con la clave, como el Docker Secret del M4 (`/run/secrets/jwt_secret`). Reemplaza a `JWT_SECRET_KEY` y se lee igual que en el M4: UTF-8, sin espacios ni saltos de línea en los extremos. Lo tiene que poder leer el usuario `app` (uid 999). |
+| `JWT_ALGORITHM` | `HS256` \| `HS384` \| `HS512` | ADR-0005. `HS256` por defecto; el mismo valor que en el M4. Otro valor impide arrancar. |
 | `AUTH_CLIENTS` | JSON | ADR-0007. Clientes que pueden pedir tokens, con el hash de su secreto. Cada entrada sale de `scripts/generar_cliente.py`. |
 | `JWT_ACCESS_TOKEN_MINUTES` | 1–1440 | ADR-0007 y ADR-0009. Vigencia del token emitido, de servicio o de usuario. 30 por defecto. |
 | `AUTH_REFRESH_TOKEN_DAYS` | 1–90 | ADR-0009. Días que dura una sesión de usuario sin uso. Cada refresh reinicia el plazo. |
-| `AUTH_COOKIE_SECURE` | bool | ADR-0009. Atributo `Secure` de la cookie de sesión. `true` salvo en pruebas por HTTP que no sean `localhost`. |
-| `AUTH_COOKIE_SAMESITE` | `strict` \| `lax` \| `none` | ADR-0009. `strict` por defecto. `none` solo si la UI está en otro dominio que el gateway. |
+| `AUTH_COOKIE_SECURE` | bool | ADR-0009 y ADR-0012. Atributo `Secure` de la cookie de sesión. Con `APP_ENV=prod` tiene que ser `true`: el gateway se sirve por HTTPS. `false` solo con `APP_ENV=dev` o `test`, para pruebas por HTTP que no sean `localhost`. |
+| `AUTH_COOKIE_SAMESITE` | `strict` \| `lax` \| `none` | ADR-0009. `strict` por defecto. `none` solo si la UI está en otro sitio que el gateway, y exige `AUTH_COOKIE_SECURE=true`. |
 | `AUTH_ALLOWED_ORIGINS` | orígenes separados por comas | ADR-0009. Si `refresh` o `logout` traen `Origin`, tiene que estar aquí. Vacío = no se revisa `Origin`, pero sí la cabecera `X-CSRF-Protection`. |
-| `JWT_ISSUER` / `JWT_AUDIENCE` | texto | Opcionales. `JWT_AUDIENCE` va vacío: el gateway rechaza los tokens que traen `aud`. |
+| `JWT_ISSUER` / `JWT_AUDIENCE` | texto | Opcionales. Si se definen, el módulo los pone en cada token y los exige. Tienen que valer exactamente lo mismo que `JWT_ISSUER` y `JWT_AUDIENCE` del gateway, dashboard-api y notifications-service; vacíos en los cuatro es lo que usa hoy el M4. |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | texto | US-C3, ADR-0008. Cliente OAuth "Aplicación web" de Google Cloud. Vacíos = OAuth sin configurar. |
 | `OAUTH_REDIRECT_URI` | URL | US-C3. Idéntica a la URI de redirección registrada en el cliente. |
 | `OAUTH_TOKEN_ENCRYPTION_KEY` | clave Fernet | US-C3.2. Cifra los tokens de Google en la base. Si cambia, hay que volver a autorizar la cuenta. |
