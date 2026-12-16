@@ -11,6 +11,10 @@ para cambiar el estado de una publicación: `transition()` es el punto único
 de transición y toda ruta productiva (job handler, cancelación, futura
 reconciliación y futuros reintentos) pasa por él.
 
+US-C7 (Sprint 4) agrega `failed -> pending` para el reintento manual
+(`POST /api/publish/{id}/now`). `failed` deja de ser terminal solo por esa
+vía: los caminos automáticos no tienen salida desde `failed`.
+
 Matriz completa, decisión sobre `failed` y verificación de las transiciones
 contra el publicador mock: `docs/contratos/estados-publicacion.md`.
 """
@@ -55,8 +59,11 @@ VALID_TRANSITIONS: dict[PublishState, set[PublishState]] = {
         PublishState.FAILED,
         PublishState.PENDING,
     },
-    # US-C7 (Could, Sprint 4): reintento manual failed -> pending
-    PublishState.FAILED: {PublishState.PUBLISHING},
+    # US-C7: reintento manual de una publicación fallida
+    # (POST /api/publish/{id}/now): vuelve a pending para que el job handler
+    # la tome de nuevo. `failed -> publishing` sigue declarada desde el
+    # Sprint 1 y ningún camino productivo la usa.
+    PublishState.FAILED: {PublishState.PUBLISHING, PublishState.PENDING},
     PublishState.PUBLISHED: set(),
     PublishState.CANCELLED: set(),
 }

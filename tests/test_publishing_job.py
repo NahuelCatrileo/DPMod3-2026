@@ -129,6 +129,6 @@ def test_transicion_invalida_lanza_error_de_dominio():
         assert_transition(PublishState.PUBLISHED, PublishState.PENDING)
 
 
-def test_la_matriz_sigue_rechazando_el_reintento_de_failed():
-    """US-C6 mantiene `failed` como terminal en esta versión."""
-    assert can_transition(PublishState.FAILED, PublishState.PENDING) is False
+def test_la_matriz_habilita_el_reintento_manual_de_failed():
+    """US-C7 agrega `failed -> pending` para el reintento manual."""
+    assert can_transition(PublishState.FAILED, PublishState.PENDING) is True

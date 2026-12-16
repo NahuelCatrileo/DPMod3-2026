@@ -155,6 +155,52 @@ def get_publication(
     return publication
 
 
+def retry_publication(
+    session: Session,
+    publish_id: str,
+    *,
+    owner_id: str | None = None,
+    requested_by: str | None = None,
+) -> Publication:
+    publication = get_publication(session, publish_id, owner_id=owner_id)
+    if publication is None:
+        raise PublicationNotFoundError(publish_id)
+
+    # Primero se comprueba que el estado de origen sea `failed`. 
+    if PublishState(publication.state) is not PublishState.FAILED:
+        raise ScheduleConflictError(
+            f"La publicación {publish_id} no se puede reintentar: solo se "
+            f"reintenta una publicación en estado 'failed' y está en "
+            f"'{publication.state}'."
+        )
+
+    intentos_previos = publication.attempts
+    if not transition_conditionally(session, publication, PublishState.PENDING):
+        # Otra ejecución movió la fila entre la comprobación y el UPDATE.
+        raise ScheduleConflictError(
+            f"La publicación {publish_id} no se puede reintentar: sufrió un "
+            f"cambio de estado concurrente (ahora está en '{publication.state}')."
+        )
+
+    # Se ejecuta ya, no a la hora original de programación. `schedule_job`
+    # reemplaza el job existente con el mismo id si lo hubiera.
+    from app.scheduler.scheduler import schedule_job
+
+    schedule_job(publication.id, datetime.now(dt_timezone.utc))
+    logger.info(
+        "publicacion_reintento_manual publish_id=%s content_id=%s "
+        "intentos_previos=%s proximo_intento=%s solicitado_por=%s "
+        "correlationId=%s",
+        publication.id,
+        publication.content_id,
+        intentos_previos,
+        intentos_previos + 1,
+        requested_by or "-",
+        publication.correlation_id,
+    )
+    return publication
+
+
 def cancel_publication(session: Session, publish_id: str) -> Publication:
     """US-C2 · Subtarea 2.2 — Cancela una publicación programada.
 

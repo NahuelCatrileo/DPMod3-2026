@@ -23,6 +23,7 @@ from app.api.schemas import (
 from app.domain.errors import PublicationNotFoundError
 from app.domain.states import PublishState
 from app.infra.db import get_session
+from app.infra.models import Publication
 from app.services import history, scheduling
 
 # Todas las rutas de publicación exigen un JWT válido (ADR-0005).
@@ -69,6 +70,20 @@ def schedule(
     )
 
 
+def _status_response(publication: Publication) -> StatusResponse:
+    return StatusResponse(
+        publishId=publication.id,
+        state=publication.state,
+        scheduleAt=publication.schedule_at,
+        timezone=publication.timezone,
+        attempts=publication.attempts,
+        youtubeVideoId=publication.youtube_video_id,
+        lastError=publication.last_error,
+        correlationId=publication.correlation_id,
+        version=publication.version,
+    )
+
+
 @router.get(
     "/{publish_id}/status",
     response_model=StatusResponse,
@@ -87,17 +102,33 @@ def get_status(
     )
     if publication is None:
         raise PublicationNotFoundError(publish_id)
-    return StatusResponse(
-        publishId=publication.id,
-        state=publication.state,
-        scheduleAt=publication.schedule_at,
-        timezone=publication.timezone,
-        attempts=publication.attempts,
-        youtubeVideoId=publication.youtube_video_id,
-        lastError=publication.last_error,
-        correlationId=publication.correlation_id,
-        version=publication.version,
+    return _status_response(publication)
+
+
+@router.post(
+    "/{publish_id}/now",
+    response_model=StatusResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    responses={
+        404: {"model": ErrorResponse, "description": "CONTENT_NOT_FOUND"},
+        409: {"model": ErrorResponse, "description": "SCHEDULE_CONFLICT"},
+    },
+    summary="Reintentar ahora una publicación fallida (US-C7)",
+)
+def retry_now(
+    publish_id: str,
+    session: Session = Depends(get_session),
+    claims: dict[str, Any] = Depends(require_jwt),
+) -> StatusResponse:
+    """Pasa una publicación `failed` a `pending` y la ejecuta de inmediato.
+    """
+    publication = scheduling.retry_publication(
+        session,
+        publish_id,
+        owner_id=owner_scope(claims),
+        requested_by=str(claims.get("sub") or ""),
     )
+    return _status_response(publication)
 
 
 @router.get(

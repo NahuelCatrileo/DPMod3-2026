@@ -157,6 +157,84 @@
         }
       }
     },
+    "/api/publish/{publish_id}/now": {
+      "post": {
+        "tags": [
+          "publish"
+        ],
+        "summary": "Reintentar ahora una publicación fallida (US-C7)",
+        "description": "Pasa una publicación `failed` a `pending` y la ejecuta de inmediato.\n\nLa publicación de otro usuario responde 404, igual que `/status`. Si no\nestá en `failed`, 409 SCHEDULE_CONFLICT. No emite evento: el intento se\nve en `attempts` cuando el job la toma y en los logs con `correlationId`.",
+        "operationId": "retry_now_api_publish__publish_id__now_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "publish_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Publish Id"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "CONTENT_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "SCHEDULE_CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/publish": {
       "get": {
         "tags": [

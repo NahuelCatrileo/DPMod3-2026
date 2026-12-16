@@ -1,15 +1,14 @@
 # Contrato de estados de publicación — Módulo 3 (Equipo C)
 
-Versión 2 · Sprint 2 · Última actualización: 2026-09-24
+Versión 3 · Sprint 4 · Última actualización: 2026-12-16
 
 Fuente de verdad en código: `app/domain/states.py` (`PublishState`,
 `VALID_TRANSITIONS`). Este documento es el contrato para los Equipos B y D:
 qué estados puede ver un consumidor de `publish.*` y en qué orden aparecen.
 
-> Versión 2 (US-C6 + US-C5). La versión 1 describía la matriz mínima de US-C6.
-> US-C5 agregó los reintentos automáticos (ADR-0006) y con ellos dos
-> transiciones más; US-C6 las integró en el punto único de transición. La
-> tabla de abajo es la matriz vigente.
+> Versión 3 (US-C7). Se agrega `failed → pending` para el reintento manual
+> (`POST /api/publish/{id}/now`). La versión 2 describía la matriz de US-C6 +
+> US-C5, donde `failed` todavía era terminal.
 
 ## Estados
 
@@ -18,7 +17,7 @@ qué estados puede ver un consumidor de `publish.*` y en qué orden aparecen.
 | `pending` | Programada, esperando su hora o su próximo intento. Estado inicial de toda publicación. | No |
 | `publishing` | El job la tomó y está subiendo el video. | No |
 | `published` | Subida confirmada. Tiene `youtubeVideoId`. | Sí |
-| `failed` | Fallo definitivo: error no reintentable o intentos agotados. Tiene `lastError`. | Sí (ver abajo) |
+| `failed` | Fallo definitivo: error no reintentable o intentos agotados. Tiene `lastError`. | Sí por los caminos automáticos; solo sale con el reintento manual de US-C7 |
 | `cancelled` | Reservado para la cancelación de US-C2 (cancelación de jobs, pendiente). | Sí |
 
 > `cancelled` existe en el enum y en la matriz desde el Sprint 1, pero **ningún
@@ -50,7 +49,7 @@ rechaza, incluidos los pares reflexivos (`pending → pending`, etc.).
 | `published` | `published` | No |
 | `published` | `failed` | No |
 | `published` | `cancelled` | No |
-| `failed` | `pending` | **No** |
+| `failed` | `pending` | **Sí** |
 | `failed` | `publishing` | **Sí** |
 | `failed` | `published` | No |
 | `failed` | `failed` | No |
@@ -61,7 +60,7 @@ rechaza, incluidos los pares reflexivos (`pending → pending`, etc.).
 | `cancelled` | `failed` | No |
 | `cancelled` | `cancelled` | No |
 
-Total: **25 pares**, de los cuales **7 se aceptan** y **18 se rechazan**.
+Total: **25 pares**, de los cuales **8 se aceptan** y **17 se rechazan**.
 
 ### Quién usa cada transición
 
@@ -73,11 +72,12 @@ Total: **25 pares**, de los cuales **7 se aceptan** y **18 se rechazan**.
 | `publishing → pending` | Job handler, reconciliación | **US-C5**: fallo transitorio o de cuota con intentos disponibles. Reprograma con backoff y **no** emite evento. |
 | `pending → failed` | Reconciliación, job handler | **US-C5**: publicación vencida (ADR-0004) o fallo antes de tomarla. |
 | `pending → cancelled` | — | Reservada a la cancelación de US-C2. Sin uso hoy. |
-| `failed → publishing` | — | Permitida en la matriz desde el Sprint 1, pero **ningún camino productivo la usa hoy**: `_claim` solo actúa si la fila está en `pending`, así que un redisparo del job sobre una publicación fallida se retira sin publicar. Es el hueco que US-C7 (reintento manual) vendría a llenar. |
+| `failed → pending` | `POST /api/publish/{id}/now` | **US-C7**: reintento manual. Solo desde `failed`; no emite evento; sube `version` y, cuando el handler la toma, `attempts`. |
+| `failed → publishing` | — | Permitida desde el Sprint 1, pero **ningún camino productivo la usa**: el reintento manual pasa por `pending` y `_claim` solo actúa si la fila está en `pending`. |
 
 ### Qué cambió en el Sprint 2
 
-Tres transiciones se agregaron en este sprint, y US-C6 las unificó bajo una
+Tres transiciones se agregaron en ese sprint, y US-C6 las unificó bajo una
 sola validación:
 
 | Transición | Origen | Por qué |
@@ -86,46 +86,63 @@ sola validación:
 | `publishing → failed` | US-C5 (ADR-0006) | Ya se hacía en la práctica (el handler marcaba `failed` a mano); ahora está declarada en la matriz. |
 | `publishing → pending` | US-C5 (ADR-0006) | Ante un fallo transitorio o de cuota con intentos disponibles, la publicación vuelve a la cola con un job de reintento. No es un estado nuevo: sigue siendo `pending`, así `GET /status` no cambia de contrato. |
 
-No se agregó ningún estado nuevo. No se agregó `failed → pending`.
+No se agregó ningún estado nuevo.
+
+### Qué cambió en US-C7 (Sprint 4)
+
+Se agrega **una** transición: `failed → pending`, que usa el reintento manual
+del endpoint `POST /api/publish/{id}/now` (ADR-0013). El estado origen tiene
+que ser exactamente `failed`; desde cualquier otro estado el endpoint responde
+409 `SCHEDULE_CONFLICT`. El intento se registra en la traza (`version` y
+`attempts`, más el log con `correlationId`), no reinicia `attempts` y no emite
+evento. El resto de las salidas de `failed` sigue prohibido.
 
 Equipos B y D: estas transiciones cambian el conjunto de estados que pueden
 observar, no el catálogo de eventos. Un evento `publish.completed` sigue
 implicando `published` y un `publish.failed` sigue implicando `failed`. Lo que
-sí conviene tener presente es que **`publishing → pending` no emite ningún
-evento**: una publicación puede volver a `pending` sin que se publique nada en
-el bus, porque `publish.failed` está reservado al fallo definitivo.
+sí conviene tener presente es que **`publishing → pending` y el reintento
+manual no emiten ningún evento**: una publicación puede volver a `pending` sin
+que se publique nada en el bus, porque `publish.failed` está reservado al fallo
+definitivo.
 
-## `failed` es terminal
+## `failed` solo sale con el reintento manual (US-C7)
 
 ```text
 pending    → failed     ✅ permitido
 publishing → failed     ✅ permitido
-failed     → pending    ❌ NO permitido
+failed     → pending    ✅ permitido (solo POST /api/publish/{id}/now)
 ```
 
-**Decisión del Sprint 2: `failed` se considera terminal en la matriz actual.**
-Una publicación fallida no vuelve a `pending` ni se reintenta sola.
+**Decisión del Sprint 2 y su actualización en el Sprint 4.** US-C6 dejó `failed`
+como terminal porque el reintento manual pertenecía a US-C7. US-C7 ya existe:
+`failed → pending` está en la matriz y **solo** la usa el endpoint
+`POST /api/publish/{id}/now`, que además exige un JWT (el dueño o un token de
+servicio/admin) y responde 409 si la publicación no está en `failed`.
 
-Cuidado con la lectura apresurada de esta decisión: que `failed` sea terminal
-**no** significa que toda publicación que falla se quede ahí. El reintento
+Cuidado con la lectura apresurada: que `failed` tenga una salida **no**
+significa que toda publicación que falla se reintente sola. El reintento
 automático de US-C5 ocurre **antes** de llegar a `failed`, como
 `publishing → pending`. Una publicación solo llega a `failed` cuando ya no hay
-nada que reintentar:
+nada que reintentar automáticamente:
 
 - el error es DEFINITIVO (token inválido, metadatos malos), o
 - se agotaron los intentos (`PUBLISH_MAX_ATTEMPTS`).
 
-Recién entonces se emite `publish.failed`, y desde ahí no hay salida.
+Recién entonces se emite `publish.failed`. Desde ahí, el único camino de vuelta
+es la petición explícita de un usuario o sistema autorizado:
 
-- El reintento **manual** de una publicación fallida es **US-C7** (Could,
-  Sprint 4) y todavía no está implementado. Cuando se implemente, será US-C7 el
-  que introduzca la transición de vuelta (o el estado de reintento que se
-  acuerde) y el que decida su política.
-- US-C6 no adelanta esa decisión: agregarla ahora dejaría el reintento manual a
-  medio camino.
-- Existen pruebas explícitas de que `failed → pending` es inválida y de que la
-  base queda sin cambios, y de que el reintento de US-C5 llega a `pending` sin
-  pasar por `failed`: `tests/test_state_machine.py`.
+- El reintento **manual** consume un intento más sobre `attempts` (no reinicia
+  el contador; ADR-0013). Si el contador ya estaba en `PUBLISH_MAX_ATTEMPTS`, el
+  reintento es de un solo intento: si vuelve a fallar no se reprograman
+  reintentos automáticos.
+- El reintento manual **no emite evento**: `publish.scheduled` es de la
+  programación original y el catálogo no tiene un evento de reintento. El
+  intento se ve en `version`, en `attempts` cuando el handler toma la
+  publicación y en los logs con el `correlationId` de la publicación.
+- Existen pruebas explícitas de que `failed → pending` es válida y se persiste,
+  de que el resto de las salidas de `failed` siguen prohibidas, y de que el
+  reintento de US-C5 llega a `pending` sin pasar por `failed`:
+  `tests/test_state_machine.py` y `tests/test_manual_retry.py`.
 
 ## Un único punto de transición
 
@@ -214,7 +231,8 @@ no desde una lista escrita a mano— y para cada par verifica:
 - si no está: se lanza `InvalidTransitionError` y **la fila queda intacta**.
 
 Además cubre el `UPDATE` condicional con una carrera simulada entre dos
-sesiones, el caso explícito `failed → pending` y la diferencia entre el
-reintento de US-C5 (llega a `pending`) y el de US-C7 (todavía prohibido). Si la
-matriz cambia, los tests cambian de expectativa solos y siguen siendo
-exhaustivos.
+sesiones, la validez de `failed → pending` (US-C7) y la diferencia entre el
+reintento de US-C5 (llega a `pending` desde `publishing`) y el reintento manual
+de US-C7 (`failed → pending`, vía endpoint). El comportamiento del endpoint y
+de la traza está en `tests/test_manual_retry.py`. Si la matriz cambia, los
+tests cambian de expectativa solos y siguen siendo exhaustivos.
