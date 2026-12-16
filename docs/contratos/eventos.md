@@ -57,7 +57,7 @@ tocar el broker, para no publicar un mensaje que no rutea a ninguna cola.
 |---|---|---|---|
 | `publish.scheduled` | `m3.publish.scheduled` | Al aceptar `POST /api/publish/schedule` | `contentId`, `scheduleAt`, `timezone` |
 | `publish.completed` | `m3.publish.completed` | Publicación exitosa | `contentId`, `youtubeVideoId`, `publishedAt` |
-| `publish.failed` | `m3.publish.failed` | Fallo definitivo: error no reintentable o intentos agotados | `contentId`, `errorCode`, `attempt`, `reason` |
+| `publish.failed` | `m3.publish.failed` | Fallo definitivo del intento: error no reintentable o intentos agotados (una publicación `failed` puede reintentarse manualmente, US-C7) | `contentId`, `errorCode`, `attempt`, `reason` |
 
 Ejemplos de payload:
 
@@ -90,6 +90,24 @@ No publicamos un evento por cada intento fallido:
   error definitivo en el primer intento, `PUBLISH_MAX_ATTEMPTS` cuando se
   agota la política, `0` para una publicación vencida que nunca se intentó
   (ADR-0004).
+
+### Reintento manual (US-C7)
+
+`POST /api/publish/{id}/now` devuelve una publicación en `failed` a `pending`
+para reintentarla. **No emite ningún evento al aceptarse**: el catálogo no
+tiene un evento de reintento y `publish.scheduled` es de la programación
+original. El resultado aparece en `publish.completed` o en un nuevo
+`publish.failed` cuando el job termina.
+
+- El reintento manual **no reinicia `attempts`**: consume un intento más
+  (ADR-0013). Por eso, tras uno o varios reintentos manuales, `attempt` del
+  `publish.failed` puede ser mayor que `PUBLISH_MAX_ATTEMPTS`; en esos casos no
+  hubo más reintentos automáticos, solo peticiones manuales.
+- `correlationId` no cambia: sigue siendo el de la publicación original, así
+  que un consumidor que correlaciona por él ve el reintento como parte de la
+  misma publicación.
+- La `version` sube por cada cambio de estado (incluido el `failed → pending`
+  del reintento), sin evento; los huecos de `version` son normales.
 
 El mapeo completo clase ↔ códigos está en `ADR/0006-clasificacion-errores-reintentos.md`.
 **Los esquemas no cambian** (Guía §5.4): mismos eventos, mismos campos.
@@ -232,9 +250,9 @@ del evento.
 | Caso | Cómo se resuelve |
 |---|---|
 | Evento repetido | Deduplicar por `envelope.id` (también viaja como `message_id` AMQP). Un reenvío desde el buffer de M3 conserva el `id`. |
-| Eventos fuera de orden | Cada publicación emite un solo `publish.scheduled` y a lo sumo **un** evento final: `publish.completed` o `publish.failed`, nunca los dos. El final gana siempre: un `scheduled` que llega después de un final no cambia la proyección. |
+| Eventos fuera de orden | Cada publicación emite un solo `publish.scheduled`. Sin reintento manual hay a lo sumo **un** evento final (`publish.completed` o `publish.failed`); con el reintento manual de US-C7 una publicación `failed` puede volver a `pending` y emitir después `publish.completed` o un nuevo `publish.failed`. El estado actual lo manda la `version` más alta de la API, no el último evento. Un `scheduled` que llega después de un final no cambia la proyección. |
 | Estado actual | Vale la `version` más alta de la API. El orden nunca se decide por la hora de recepción. |
-| Varios intentos | Los reintentos no emiten eventos. `publish.failed.attempt` dice cuántos intentos se consumieron; la API muestra `attempts` en cualquier momento. |
+| Varios intentos | Los reintentos automáticos y manuales no emiten eventos. `publish.failed.attempt` dice cuántos intentos se consumieron; la API muestra `attempts` en cualquier momento. |
 | Huecos de `version` | Normales: `publishing` y los reintentos suben la versión sin emitir evento. |
 | Reprogramación | No existe. Para cambiar la hora se cancela y se programa de nuevo, y eso crea otro `publishId`. |
 | Cancelación | `cancelled` es un estado final, pero hoy no tiene endpoint ni evento (US-C2). Cuando exista, se verá en la API como `state: cancelled`. |

@@ -101,9 +101,9 @@ Reconciliación (cambios sobre ADR-0004):
 - `GET /status` puede mostrar `state: pending` con `attempts > 0` y
   `lastError` distinto de null: es el estado "esperando reintento". El esquema
   no cambia, pero es nuevo comportamiento que conviene declarar.
-- El reintento manual (US-C7) sigue sin existir: la política de este ADR es
-  automática. Si US-C7 llega, debe respetar `PUBLISH_MAX_ATTEMPTS` o
-  reiniciar el contador, decisión de ese sprint.
+- El reintento manual (US-C7) sigue la política de este ADR: no reinicia el
+  contador (`attempts`), consume un intento más y solo aplica desde `failed`.
+  Decisión y motivos en `ADR/0013-reintento-manual-publicacion-fallida.md`.
 - `publishing → pending` ya está aceptada en la matriz de transiciones, junto
   con `pending → failed` y `publishing → failed` (US-C6). Si este ADR se
   rechaza, hay que retirar `publishing → pending` de `app/domain/states.py`;

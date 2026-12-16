@@ -94,6 +94,11 @@ Alternativa 3:
   nunca los dos). El final siempre gana. La `version` de la API cuenta
   también los cambios que no emiten evento (`publishing`, reintentos), así
   que tendrá saltos respecto de los eventos recibidos, y eso es normal.
+- **Actualización (ADR-0013, US-C7):** con el reintento manual una publicación
+  `failed` puede volver a `pending` y emitir después `publish.completed` o un
+  nuevo `publish.failed`. Para esas publicaciones la deducción por tipo ya no
+  alcanza: el estado actual se resuelve con la `version` más alta de la API,
+  como en el punto anterior.
 - Si un cliente reutiliza el mismo `X-Correlation-Id` para el mismo contenido
   en dos programaciones distintas, la búsqueda por `contentId` +
   `correlationId` devuelve más de una fila. M4 elige la que estaba activa en el

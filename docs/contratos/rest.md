@@ -1,15 +1,19 @@
 # Contrato REST — Módulo 3 (Equipo C)
 
-Versión 2 · Sprint 3 · Última actualización: 2026-12-13
+Versión 3 · Sprint 4 · Última actualización: 2026-12-16
 
 > Versión 2 (ADR-0011): agrega `GET /api/publish` (historial para la
 > reconciliación del M4) y el campo `version` en `GET /api/publish/{id}/status`.
+>
+> Versión 3 (US-C7, ADR-0013): implementa `POST /api/publish/{id}/now`
+> (reintento manual de una publicación fallida). No cambia ningún esquema.
 
 El OpenAPI generado está en `http://localhost:8000/openapi.json` y la UI en
 `http://localhost:8000/docs`. La copia versionada es
 [`openapi.json`](openapi.json) (exportada el 2026-12-13 desde la rama
-`feat/contrato-historico-m4`): sirve para generar tipos o un cliente sin
-levantar el módulo.
+`feat/contrato-historico-m4` y regenerada el 2026-12-16 con
+`POST /api/publish/{id}/now`, US-C7): sirve para generar tipos o un cliente
+sin levantar el módulo.
 Exportarlo de nuevo en cada PR que toque una firma:
 
 ```bash
@@ -27,6 +31,7 @@ A través del gateway las rutas son las mismas, salvo la salud:
 | `POST /api/publish/schedule` | `{ contentId, scheduleAt, timezone }` | `202 { publishId, state, scheduleAt, timezone, correlationId }` | US-C1 |
 | `GET /api/publish/{id}/status` | — | `200 { publishId, state, scheduleAt, timezone, attempts, youtubeVideoId?, lastError?, correlationId, version }` | US-C6, ADR-0011 |
 | `GET /api/publish` | query `from?`, `to?`, `state*`, `contentId?`, `correlationId?`, `ownerId?`, `cursor?`, `limit?` | `200 { items: [publicación], nextCursor, hasMore }` | ADR-0011 |
+| `POST /api/publish/{id}/now` | — | `202 { publishId, state, scheduleAt, timezone, attempts, youtubeVideoId?, lastError?, correlationId, version }` (mismo formato que `/status`) | US-C7 |
 | `GET /api/health` | — | `200 { status, data }` | — |
 | `POST /api/auth/token` | formulario `grant_type=client_credentials`, `client_id`, `client_secret` (o HTTP Basic) | `200 { access_token, token_type, expires_in }` | ADR-0007 |
 | `POST /api/auth/register` | `{ displayName, email, password }` (alias de `displayName`: `display_name`, `username`) | `201 { status, data: cuenta }` | ADR-0009 |
@@ -34,7 +39,6 @@ A través del gateway las rutas son las mismas, salvo la salud:
 | `GET /api/auth/me` | — (JWT con `kind: user`) | `200 { status, data: cuenta }` | ADR-0009 |
 | `POST /api/auth/refresh` | cookie `pubtube_refresh` + cabecera `X-CSRF-Protection` | `200 { access_token, token_type, expires_in }` + cookie rotada | ADR-0009 |
 | `POST /api/auth/logout` | cookie `pubtube_refresh` + cabecera `X-CSRF-Protection` | `204` + cookie borrada | ADR-0009 |
-| `POST /api/publish/{id}/now` | — | **No implementado** (US-C7, Could, Sprint 4) | US-C7 |
 | `POST /oauth2/authorize` | — (JWT con `role: admin`) | `200 { status, data: { authorizationUrl, expiresIn } }` | US-C3.3 |
 | `GET /oauth2/callback` | query `state`, `code` o `error` (los pone Google) | `200 { status, data: conexión }` | US-C3.3 |
 | `GET /oauth2/status` | — (JWT con `role: admin`) | `200 { status, data: conexión }` | US-C3 |
@@ -289,16 +293,49 @@ El esquema no cambia; sí cambia qué combinación de valores puede aparecer:
 | Valor | Significado |
 |---|---|
 | `state: pending` con `attempts: 0` | Esperando su hora de publicación. |
-| `state: pending` con `attempts > 0` | **Esperando un reintento.** El último intento falló; `lastError` trae `CODIGO: motivo`. El próximo intento se calcula como `updated_at` + backoff (el campo `updatedAt` no está en la respuesta, así que el momento exacto solo está en los logs con `correlationId`). |
+| `state: pending` con `attempts > 0` | **Esperando un reintento** (automático de US-C5 o manual de US-C7). El último intento falló; `lastError` trae `CODIGO: motivo`. En el automático, el próximo intento se calcula como `updated_at` + backoff (el campo `updatedAt` no está en la respuesta, así que el momento exacto solo está en los logs con `correlationId`); en el manual, se programa para ya. |
 | `state: publishing` con `attempts > 0` | Reintento en curso. |
-| `state: failed` | Fallo definitivo o intentos agotados. `lastError` conserva el último error. |
+| `state: failed` | Fallo definitivo o intentos agotados. `lastError` conserva el último error. Solo se sale con `POST /api/publish/{id}/now` (US-C7). |
 | `lastError` | Formato `CODIGO: motivo`, con los códigos de la lista registrada. |
 
-Reintentos: máximo `PUBLISH_MAX_ATTEMPTS` (3) intentos por publicación;
-backoff exponencial de `PUBLISH_RETRY_BACKOFF_SECONDS` (60 s, 120 s, 240 s…)
-para errores transitorios y `PUBLISH_QUOTA_RETRY_SECONDS` (3600 s) para
-`QUOTA_EXCEEDED`. Detalle del mapeo en
+Reintentos automáticos: máximo `PUBLISH_MAX_ATTEMPTS` (3) intentos por
+publicación; backoff exponencial de `PUBLISH_RETRY_BACKOFF_SECONDS`
+(60 s, 120 s, 240 s…) para errores transitorios y `PUBLISH_QUOTA_RETRY_SECONDS`
+(3600 s) para `QUOTA_EXCEEDED`. Detalle del mapeo en
 `ADR/0006-clasificacion-errores-reintentos.md`.
+
+## Reintento manual (US-C7)
+
+`POST /api/publish/{id}/now` reintenta una publicación en estado `failed`.
+
+- **Estado de origen:** solo `failed`. Desde `pending`, `publishing`,
+  `published` o `cancelled` responde `409 SCHEDULE_CONFLICT` y no toca la
+  fila.
+- **Qué hace:** aplica la transición `failed → pending` (matriz de US-C6 +
+  UPDATE condicional, así que sube `version`), programa el job para
+  ejecutarse de inmediato y responde `202` con el mismo cuerpo que
+  `GET /status`.
+- **Dueño:** el token de usuario solo reintenta sus publicaciones; la de otro
+  responde `404 CONTENT_NOT_FOUND` (igual que `/status`, para no confirmar que
+  existe). Un token de servicio o un usuario `admin` pueden reintentar
+  cualquiera.
+- **Intento nuevo en la traza:** el reintento consume un intento más sobre
+  `attempts` (no reinicia el contador; ADR-0013). El contador sube cuando el
+  job handler toma la publicación. El log `publicacion_reintento_manual` lleva
+  `publish_id`, `intentos_previos`, `solicitado_por` y el `correlationId` de la
+  publicación.
+- **Sin evento:** no se emite `publish.scheduled` ni ningún otro. El resultado
+  se verá en `publish.completed` o `publish.failed` cuando el job termine.
+- **Un solo intento si el contador ya estaba agotado:** si `attempts` ya era
+  `PUBLISH_MAX_ATTEMPTS`, el intento manual la lleva a `attempts + 1`; si vuelve
+  a fallar con un error transitorio, la política de US-C5 no reprograma más
+  reintentos automáticos y queda `failed` otra vez.
+- **`lastError`** conserva el error anterior mientras la publicación espera el
+  reintento manual, igual que en el reintento automático.
+
+Detalle de la decisión y su justificación en
+`ADR/0013-reintento-manual-publicacion-fallida.md`. La matriz de estados está
+en `docs/contratos/estados-publicacion.md`.
 
 ## Mapeo de códigos
 
@@ -321,6 +358,8 @@ para errores transitorios y `PUBLISH_QUOTA_RETRY_SECONDS` (3600 s) para
 | `GET /api/auth/me` con un JWT válido que no es de usuario (`kind: service`) | 403 | `UNAUTHORIZED` |
 | `GET /api/auth/me` de una cuenta borrada o desactivada | 401 | `UNAUTHORIZED` |
 | `GET /api/publish/{id}/status` de otro usuario (token `role: user`) | 404 | `CONTENT_NOT_FOUND` |
+| `POST /api/publish/{id}/now` sobre una publicación que no está en `failed` | 409 | `SCHEDULE_CONFLICT` |
+| `POST /api/publish/{id}/now` de una publicación de otro usuario (token `role: user`) | 404 | `CONTENT_NOT_FOUND` |
 | `GET /api/publish` con un token de servicio sin `role: publish-reader` ni `admin` | 403 | `UNAUTHORIZED` |
 | `GET /api/publish` con `cursor` alterado, `state` desconocido, fecha mal formada o `limit` fuera de 1–200 | 422 | `INVALID_METADATA` |
 | `/oauth2/*` con un JWT válido pero sin `role: admin` | 403 | `UNAUTHORIZED` |
@@ -345,10 +384,10 @@ para errores transitorios y `PUBLISH_QUOTA_RETRY_SECONDS` (3600 s) para
 > `DomainError` y reutiliza `SCHEDULE_CONFLICT` en su sentido de "conflicto de
 > estado"; no se agregó un código a la lista registrada porque eso obliga a los
 > otros tres equipos a actualizar su catálogo por un caso que hoy **no cruza la
-> API**: la matriz protege rutas internas (el job handler y las futuras
-> reconciliación y reintentos), no los endpoints. Si en el Sprint 4 el reintento
-> manual de US-C7 necesita exponer este error al cliente, se propone el código
-> nuevo por §5.4 en ese momento.
+> API**: la matriz protege rutas internas (el job handler, la reconciliación y
+> los reintentos). El reintento manual de US-C7 sí es un endpoint, y su rechazo
+> por estado de origen responde `409 SCHEDULE_CONFLICT` con un mensaje propio
+> (`ScheduleConflictError`), sin agregar códigos nuevos.
 
 > **Decisión que conviene declarar en el Review.** La lista registrada no tiene
 > un código para "dato de entrada inválido" en publicación. Usamos

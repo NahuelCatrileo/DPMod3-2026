@@ -7,8 +7,8 @@ Qué garantiza esta suite:
 2. Los pares que están en la matriz se aceptan y se **persisten**.
 3. Los pares que no están lanzan `InvalidTransitionError` (error de dominio)
    y dejan la fila en la base **sin cambios**.
-4. `failed` es terminal en esta versión: `failed -> pending` es inválida de
-   forma explícita, no implícita.
+4. `failed` no es terminal desde US-C7: `failed -> pending` es válida para el
+   reintento manual; el resto de las salidas de `failed` siguen prohibidas.
 5. El UPDATE condicional sigue vivo: una transición que no encuentra el
    estado de origen esperado en la base no escribe nada.
 
@@ -248,31 +248,35 @@ def test_una_carrera_perdida_no_pisa_el_estado_bueno(session):
     assert publicacion.state == PublishState.FAILED.value
 
 
-# --- 4. `failed` es terminal en esta versión --------------------------------
+# --- 4. `failed`: solo sale por el reintento manual de US-C7 ----------------
 
 
-def test_failed_a_pending_es_invalida():
-    """Decisión explícita de US-C6: el reintento manual (US-C7) es el que
-    introducirá esta transición, y todavía no existe."""
-    assert can_transition(PublishState.FAILED, PublishState.PENDING) is False
-    with pytest.raises(InvalidTransitionError):
-        transition(_en_estado(PublishState.FAILED), PublishState.PENDING)
+def test_failed_a_pending_es_valida():
+    """US-C7 (reintento manual): la matriz habilita `failed -> pending`."""
+    assert can_transition(PublishState.FAILED, PublishState.PENDING) is True
+    publicacion = _en_estado(PublishState.FAILED)
+
+    transition(publicacion, PublishState.PENDING)
+
+    assert publicacion.state == PublishState.PENDING.value
 
 
-def test_failed_a_pending_no_modifica_la_base(session):
+def test_failed_a_pending_se_persiste(session):
     publicacion = _crear_publicacion(session)
     _forzar_estado(session, publicacion, PublishState.FAILED)
 
-    with pytest.raises(InvalidTransitionError):
-        _transition_conditionally(session, publicacion, PublishState.PENDING)
+    assert _transition_conditionally(session, publicacion, PublishState.PENDING) is True
 
-    assert _estado_persistido(session, publicacion.id) == PublishState.FAILED.value
+    assert publicacion.state == PublishState.PENDING.value
+    assert _estado_persistido(session, publicacion.id) == PublishState.PENDING.value
 
 
-def test_us_c7_no_esta_implementada():
-    """US-C6 no adelanta US-C7: ni el estado destino del reintento ni la
-    transición de vuelta están en la matriz."""
-    assert can_transition(PublishState.FAILED, PublishState.PENDING) is False
+def test_failed_solo_sale_por_el_reintento_manual():
+    """US-C7 no abre otras salidas: `failed` solo puede volver a `pending`."""
+    assert can_transition(PublishState.FAILED, PublishState.PENDING) is True
+    assert can_transition(PublishState.FAILED, PublishState.PUBLISHED) is False
+    assert can_transition(PublishState.FAILED, PublishState.FAILED) is False
+    assert can_transition(PublishState.FAILED, PublishState.CANCELLED) is False
 
 
 @pytest.mark.parametrize(
@@ -283,12 +287,13 @@ def test_us_c7_no_esta_implementada():
         (PublishState.PUBLISHING, PublishState.FAILED),
         (PublishState.PUBLISHING, PublishState.PENDING),
         (PublishState.PUBLISHING, PublishState.PUBLISHED),
+        # US-C7: reintento manual de una publicación fallida.
+        (PublishState.FAILED, PublishState.PENDING),
     ],
 )
 def test_transiciones_de_la_matriz(origen, destino):
-    """Las tres transiciones nuevas de US-C6 (pending -> failed,
-    publishing -> failed, publishing -> pending) están en la matriz, igual
-    que las que ya existían desde el Sprint 1."""
+    """Las transiciones del Sprint 1 y 2 siguen en la matriz, y US-C7 agrega
+    `failed -> pending` para el reintento manual."""
     assert can_transition(origen, destino) is True
 
 
@@ -363,15 +368,17 @@ def test_el_job_no_republica_una_publicacion_ya_publicada(session, publisher):
 def test_un_job_sobre_una_publicacion_fallida_no_la_devuelve_a_pending(
     session, events
 ):
-    """`failed` es terminal: ningún disparo posterior la revive.
+    """El job handler por sí solo no revive una publicación fallida.
 
     Se usa un error DEFINITIVO (OAUTH_ERROR) a propósito. Con la política de
     US-C5, un error transitorio o de cuota no llega a `failed`: el handler
     devuelve la publicación a `pending` con un job de reintento
     (`_schedule_retry`), que es una transición `publishing -> pending` y no
-    una salida de `failed`. Este test aísla el caso terminal: `failed` no
-    tiene vuelta a `pending` en la matriz, así que el segundo disparo se
-    retira en `_claim` sin publicar y sin tocar la fila.
+    una salida de `failed`. Este test aísla el caso terminal: `_claim` solo
+    actúa si la fila está en `pending`, así que el segundo disparo se retira
+    sin publicar y sin tocar la fila. El único camino que sí devuelve una
+    publicación `failed` a `pending` es el reintento manual de US-C7
+    (`POST /api/publish/{id}/now`).
     """
     set_publisher(
         MockPublisher(
@@ -409,9 +416,9 @@ def test_el_reintento_de_us_c5_vuelve_a_pending_sin_pasar_por_failed(session, ev
     disponibles es una transición `publishing -> pending`, permitida por la
     matriz, y no una salida de `failed`.
 
-    Documenta la diferencia entre "reintentar la publicación" (US-C5, vuelve a
-    `pending`) y "reintento manual de una publicación fallida" (US-C7, sería
-    `failed -> pending`, todavía no permitido).
+    Documenta la diferencia entre "reintento automático" (US-C5, vuelve a
+    `pending` desde `publishing`) y "reintento manual de una publicación
+    fallida" (US-C7, `failed -> pending` vía POST /api/publish/{id}/now).
     """
     set_publisher(
         MockPublisher(

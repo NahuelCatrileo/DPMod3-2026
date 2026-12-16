@@ -153,17 +153,20 @@ cobertura**. El umbral de la DoD es 70 %.
 | US-C5 · Manejo de cuotas y errores | 5 | **Completa (adelantada)** | — |
 | US-C6 · Máquina de estados | 3 | **Completa** | — |
 | US-C3 · YouTube real | 8 | **En curso** (Sprint 3): OAuth listo (C3.1–C3.3), subida real con `videos.insert` reanudable (C3.5) y metadatos del M1 por REST (C3.4) | Archivo del video del M1 (C3.4), mapeo fino de errores (C3.6), pruebas y demo (C3.7–C3.8) |
-| US-C7 · Reintento manual | 3 | No iniciada | Sprint 4 |
+| US-C7 · Reintento manual | 3 | **Completa** (ADR-0013) | — |
 | Issue #11 · Cuentas de usuario y sesiones (pedido del Módulo 4) | — | **Completa y verificada a través del gateway en la VPS** (2026-12-07, ADR-0009, `docs/pruebas-issue-11.md`) | Nada para cerrar el issue. Para el navegador: HTTPS (o `AUTH_COOKIE_SECURE=false` en la VPS) y CORS o mismo origen (`docs/gateway-auth-usuarios.md` §4) |
 
-**`failed` es terminal, `pending` no.** El reintento manual de una publicación
-fallida (US-C7) queda para el Sprint 4: `failed → pending` **no** está permitido
-en la matriz. No confundir con el reintento automático de US-C5, que sí vuelve a
-`pending` pero **sin pasar por `failed`**: ante un error transitorio o de cuota
-con intentos disponibles, el handler hace `publishing → pending` y reprograma el
+**`failed` solo sale con el reintento manual (US-C7).** `POST
+/api/publish/{id}/now` devuelve una publicación `failed` a `pending` (matriz
+`failed → pending`, ADR-0013) y la ejecuta de inmediato; el intento se ve en
+`attempts`/`version` y en los logs, no emite evento y no reinicia el contador
+de intentos. No confundir con el reintento automático de US-C5, que vuelve a
+`pending` **sin pasar por `failed`**: ante un error transitorio o de cuota con
+intentos disponibles, el handler hace `publishing → pending` y reprograma el
 job con backoff. Una publicación solo llega a `failed` cuando el error es
-definitivo o se agotaron los intentos, y desde ahí ya no sale.
-Ver [`docs/contratos/estados-publicacion.md`](docs/contratos/estados-publicacion.md).
+definitivo o se agotaron los intentos; desde ahí, solo sale con el endpoint.
+Ver [`docs/contratos/estados-publicacion.md`](docs/contratos/estados-publicacion.md)
+y [`docs/contratos/rest.md`](docs/contratos/rest.md) → «Reintento manual (US-C7)».
 
 **Comprometido en el Sprint 1: 8 SP** (US-C4 + US-C1), igual que el Plan de
 Release del Doc 2 §7. El esqueleto del scheduler es tarea técnica, no historia.
@@ -235,6 +238,23 @@ desarrolló esa parte (Guía §4.6).
     rabbitmq`) y mostrar que el mensaje sigue ahí (persistente). Detalle en
     [`docs/contratos/eventos.md`](docs/contratos/eventos.md) y decisión en
     [`ADR/0010`](ADR/0010-transporte-amqp-y-routing-keys.md).
+
+11. **US-C7 · Reintento manual.** Con `MOCK_FAILURE_CODE=OAUTH_ERROR` y
+    `MOCK_FAILURE_RATE=1.0`, programar y esperar el disparo: la publicación
+    queda `failed` (sin reintentos automáticos). Reiniciar con el publicador en
+    modo éxito y llamar:
+
+    ```bash
+    curl -X POST -H "Authorization: Bearer $TOKEN" \
+      http://localhost:8000/api/publish/<publishId>/now
+    ```
+
+    Mostrar el `202` con `state: pending`, que `attempts` sube cuando el job la
+    toma, que `GET /status` termina en `published` y que en los logs aparece
+    `publicacion_reintento_manual` con el mismo `correlationId`. Probar sobre
+    una publicación `published` → `409 SCHEDULE_CONFLICT`. Detalle en
+    [`docs/contratos/rest.md`](docs/contratos/rest.md) y decisión en
+    [`ADR/0013`](ADR/0013-reintento-manual-publicacion-fallida.md).
 
 ---
 

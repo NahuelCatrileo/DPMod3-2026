@@ -74,11 +74,14 @@ Reglas completas en [`contratos/eventos.md`](contratos/eventos.md) →
 «Identificar y reconciliar publicaciones». En corto:
 
 - **Repetidos:** deduplicar por `envelope.id`.
-- **Fuera de orden:** una publicación emite un `publish.scheduled` y a lo sumo
-  un evento final (`completed` o `failed`). El final gana siempre.
+- **Fuera de orden:** una publicación emite un `publish.scheduled`. Sin
+  reintento manual hay a lo sumo un evento final (`completed` o `failed`); con
+  `POST /api/publish/{id}/now` (US-C7) una publicación `failed` puede volver a
+  `pending` y emitir después `completed` o un nuevo `failed`. El estado actual
+  siempre lo manda la `version` más alta de la API, no el último evento.
 - **Estado actual:** gana la `version` más alta de la API. Nunca la hora de
   recepción.
-- **Varios intentos:** no emiten eventos; se ven en `attempts`.
+- **Varios intentos:** no emiten eventos al aceptarse; se ven en `attempts`.
 - **Reprogramación:** no existe; una nueva programación es otro `publishId`.
 - **Cambio de dueño:** no se permite.
 - **Borradas o canceladas:** no se borran filas; `cancelled` es final y hoy
