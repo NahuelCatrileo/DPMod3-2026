@@ -110,3 +110,59 @@ def test_0005_se_puede_revertir(tmp_path):
         publicacion = conn.execute(text("SELECT id, owner_id FROM publication")).one()
     assert "version" not in columnas
     assert tuple(publicacion) == ("pub-1", USER_ID)
+
+
+def _publicacion_cruda(conn, publish_id, updated_at):
+    conn.execute(
+        text(
+            "INSERT INTO publication (id, content_id, state, schedule_at, timezone,"
+            " attempts, correlation_id, owner_id, version, created_at, updated_at) VALUES"
+            " (:p, :p, 'pending', :t, 'UTC', 0, :p, :id, 1, :t, :u)"
+        ),
+        {"p": publish_id, "id": USER_ID, "t": AHORA, "u": updated_at},
+    )
+
+
+def test_0006_numera_las_filas_existentes_en_el_orden_del_listado(tmp_path):
+    """Issue #23 · Las filas existentes reciben turno en el orden que ya tenía
+    GET /api/publish, `(updated_at, id)`, y el contador sigue desde el último."""
+    engine = _base_en_0003(tmp_path)  # pub-1 con updated_at = AHORA
+    _migrar(engine, command.upgrade, "0005")
+    with engine.begin() as conn:
+        _publicacion_cruda(conn, "pub-0", "2000-01-01T00:00:00+00:00")
+        _publicacion_cruda(conn, "pub-2", "2999-01-01T00:00:00+00:00")
+
+    _migrar(engine, command.upgrade, "head")
+
+    with engine.connect() as conn:
+        turnos = dict(conn.execute(text("SELECT id, change_seq FROM publication")).all())
+        contador = conn.execute(text("SELECT id, value FROM publication_change_counter")).all()
+    assert turnos == {"pub-0": 1, "pub-1": 2, "pub-2": 3}
+    assert [tuple(f) for f in contador] == [(1, 3)]
+
+    with Session(engine) as s:
+        nueva = Publication(
+            id="pub-3",
+            content_id="c-3",
+            schedule_at=datetime.now(timezone.utc),
+            timezone="UTC",
+        )
+        s.add(nueva)
+        s.commit()
+        assert nueva.change_seq == 4
+
+
+def test_0006_se_puede_revertir(tmp_path):
+    engine = _base_en_0003(tmp_path)
+    _migrar(engine, command.upgrade, "head")
+
+    _migrar(engine, command.downgrade, "0005")
+
+    with engine.connect() as conn:
+        columnas = {c[1] for c in conn.execute(text("PRAGMA table_info(publication)"))}
+        tablas = {t[0] for t in conn.execute(text("SELECT name FROM sqlite_master"))}
+        publicacion = conn.execute(text("SELECT id, owner_id, version FROM publication")).one()
+    assert "change_seq" not in columnas
+    assert "publication_change_counter" not in tablas
+    assert "ix_publication_updated_at_id" in tablas
+    assert tuple(publicacion) == ("pub-1", USER_ID, 1)

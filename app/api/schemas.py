@@ -78,12 +78,13 @@ class PublicationItem(BaseModel):
 
 
 class PublicationPage(BaseModel):
-    """Página de GET /api/publish, ordenada por `updatedAt` y `publishId`."""
+    """Página de GET /api/publish, en el orden en que se confirmaron los cambios."""
 
     items: list[PublicationItem]
     # Se manda tal cual en `cursor` para pedir lo siguiente. También es el
-    # punto desde el que retomar la próxima reconciliación. Solo es `null` si
-    # no hubo resultados y no se mandó cursor.
+    # punto de corte (watermark) desde el que retomar la próxima
+    # reconciliación: ningún cambio sin entregar queda antes de él (ADR-0014).
+    # Solo es `null` si no hubo resultados y no se mandó cursor.
     nextCursor: str | None = None
     hasMore: bool
 

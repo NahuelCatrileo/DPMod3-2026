@@ -299,8 +299,42 @@ del evento.
 | Reprogramación | No existe. Para cambiar la hora se cancela y se programa de nuevo, y eso crea otro `publishId`. |
 | Cancelación | `cancelled` es un estado final, pero hoy no tiene endpoint ni evento (US-C2). Cuando exista, se verá en la API como `state: cancelled`. |
 | Cambio de dueño | No se permite: `ownerId` se fija al programar. |
-| Publicaciones borradas | No se borran filas; los estados finales quedan en el historial. |
-| Publicaciones anteriores a M4 o perdidas en una caída | Recorrer `GET /api/publish` con el cursor desde el principio (o desde el último `nextCursor` guardado) y aplicar cada fila si su `version` es mayor que la de la proyección. |
+| Publicaciones borradas | No existen: ningún flujo borra filas y los estados finales quedan en el historial. No hace falta detectar borrados. |
+| Publicaciones anteriores a M4 o perdidas en una caída | Sincronizar desde el último corte guardado (o desde el principio) y aplicar cada fila si su `version` es mayor que la de la proyección. Ver la sección siguiente. |
+
+### Proyección del consumidor y punto de corte (issue #23, ADR-0014)
+
+El `nextCursor` de `GET /api/publish` es el punto de corte (watermark) de la
+proyección: ningún cambio sin entregar queda antes de él, aunque haya
+escrituras concurrentes. M3 publica cada evento **después** del commit de su
+cambio. Por eso, cuando un evento llega, una sincronización desde el último
+corte ya trae ese cambio o uno posterior. El evento no necesita traer
+`version`: alcanza con usarlo como aviso.
+
+Con el cliente `module-4` (`role: publish-reader`):
+
+1. **Arranque.** Declarar y enlazar la cola a `m3.publish.#` antes de leer
+   el historial, así los eventos que lleguen mientras tanto quedan
+   esperando. Después recorrer `GET /api/publish` desde el principio hasta
+   `hasMore: false`.
+2. **Aplicar una fila.** Upsert por `publishId`, solo si su `version` es
+   mayor que la guardada. Guardar el `nextCursor` en la **misma transacción**
+   que las filas. Si el proceso se cae a mitad de camino, retoma desde el
+   último corte confirmado y lo repetido se descarta por `version`.
+3. **Por cada evento.** Deduplicar por `envelope.id`. Para la Actividad
+   alcanzan el `ownerId` y el `type` del evento. Para el estado, sincronizar
+   desde el corte guardado (una página o más). Varios eventos seguidos se
+   pueden resolver con una sola sincronización.
+4. **Pasada periódica.** Sincronizar desde el corte cada tanto (por ejemplo,
+   cada minuto) cubre los eventos que no llegaron: broker caído, cola
+   borrada o un cambio que no emite evento (`publishing`, reintentos,
+   `cancelled`).
+
+Sin filtros (o solo con `ownerId`), el resultado es completo: al terminar
+una sincronización, la proyección tiene cada publicación con su `version`
+actual. Se verificó contra PostgreSQL y RabbitMQ reales, procesando cada
+evento con una sincronización: 9 de 9 eventos reflejados y una proyección
+idéntica a la base ([`pruebas-issue-23.md`](../pruebas-issue-23.md)).
 
 ## Integración y despliegue
 

@@ -374,8 +374,10 @@
                   "type": "null"
                 }
               ],
+              "description": "El `nextCursor` de la respuesta anterior. Es también el punto de corte de la sincronización: ningún cambio sin entregar queda antes de él (ADR-0014).",
               "title": "Cursor"
-            }
+            },
+            "description": "El `nextCursor` de la respuesta anterior. Es también el punto de corte de la sincronización: ningún cambio sin entregar queda antes de él (ADR-0014)."
           },
           {
             "name": "limit",
@@ -1542,7 +1544,7 @@
           "hasMore"
         ],
         "title": "PublicationPage",
-        "description": "Página de GET /api/publish, ordenada por `updatedAt` y `publishId`."
+        "description": "Página de GET /api/publish, en el orden en que se confirmaron los cambios."
       },
       "PublishState": {
         "type": "string",

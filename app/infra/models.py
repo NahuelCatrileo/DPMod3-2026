@@ -13,8 +13,21 @@ import uuid
 from datetime import datetime
 from datetime import timezone as dt_timezone
 
-from sqlalchemy import Boolean, ForeignKey, Index, Integer, String, Text, Uuid
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import (
+    DDL,
+    BigInteger,
+    Boolean,
+    ForeignKey,
+    Index,
+    Integer,
+    SmallInteger,
+    String,
+    Text,
+    Uuid,
+    event,
+    update,
+)
+from sqlalchemy.orm import Mapped, mapped_column, object_session
 
 from app.domain.states import PublishState
 from app.infra.db import Base, UtcDateTime
@@ -66,12 +79,85 @@ class Publication(Base):
     updated_at: Mapped[datetime] = mapped_column(
         UtcDateTime, nullable=False, default=_utcnow, onupdate=_utcnow
     )
+    # Turno del último cambio de la fila, en el orden en que se confirman los
+    # cambios (issue #23, ADR-0014). Es el orden y el cursor de
+    # GET /api/publish. Lo asignan `next_change_seq()` y los eventos de mapper
+    # de abajo: nunca se escribe a mano.
+    change_seq: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
-    # Orden y cursor de GET /api/publish (migración 0005).
-    __table_args__ = (Index("ix_publication_updated_at_id", "updated_at", "id"),)
+    __table_args__ = (
+        # Filtros `from`/`to` de GET /api/publish (migración 0005).
+        Index("ix_publication_updated_at_id", "updated_at", "id"),
+        # Orden y cursor de GET /api/publish (migración 0006).
+        Index("ux_publication_change_seq", "change_seq", unique=True),
+    )
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"<Publication {self.id} content={self.content_id} state={self.state}>"
+
+
+class PublicationChangeCounter(Base):
+    """Contador de cambios de `publication` (issue #23, ADR-0014). Una sola fila.
+
+    Por qué no alcanza `updated_at` para paginar: el instante se calcula antes
+    del `UPDATE` y la fila recién se ve al confirmar. Si otra escritura con un
+    instante posterior confirma antes, un lector puede llevar su cursor más
+    allá y no volver a ver la primera. Lo mismo pasa con una secuencia común
+    de PostgreSQL, que se reparte al pedirla y no al confirmar.
+
+    Este contador sí sigue el orden de confirmación: cada escritura lo
+    incrementa en su propia transacción y el bloqueo de la fila dura hasta el
+    commit. Mientras una escritura no confirma, la siguiente espera, así que
+    todo cambio todavía invisible tiene un turno mayor que los ya visibles.
+    """
+
+    __tablename__ = "publication_change_counter"
+
+    id: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
+    value: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+COUNTER_ID = 1
+
+# `create_all` (tests) crea la tabla vacía; la migración 0006 inserta la fila
+# por su cuenta.
+event.listen(
+    PublicationChangeCounter.__table__,
+    "after_create",
+    DDL(f"INSERT INTO publication_change_counter (id, value) VALUES ({COUNTER_ID}, 0)"),
+)
+
+
+def next_change_seq(executor) -> int:
+    """Reserva el turno del próximo cambio de una publicación.
+
+    `executor` es la `Session` o la `Connection` de la transacción que va a
+    escribir la fila. Llamarla antes que cualquier otra escritura de esa
+    transacción: así todas toman los bloqueos en el mismo orden (contador y
+    después la publicación) y no pueden trabarse entre sí.
+    """
+    counter = PublicationChangeCounter.__table__
+    return executor.execute(
+        update(counter)
+        .where(counter.c.id == COUNTER_ID)
+        .values(value=counter.c.value + 1)
+        .returning(counter.c.value)
+    ).scalar_one()
+
+
+@event.listens_for(Publication, "before_insert")
+def _turno_al_insertar(mapper, connection, target: Publication) -> None:
+    target.change_seq = next_change_seq(connection)
+
+
+@event.listens_for(Publication, "before_update")
+def _turno_al_actualizar(mapper, connection, target: Publication) -> None:
+    # Cubre los cambios por atributo del ORM. Las transiciones de estado usan
+    # un UPDATE explícito, que no pasa por acá, y piden su turno ellas mismas
+    # (app/services/transitions.py).
+    session = object_session(target)
+    if session is not None and session.is_modified(target, include_collections=False):
+        target.change_seq = next_change_seq(connection)
 
 
 class User(Base):

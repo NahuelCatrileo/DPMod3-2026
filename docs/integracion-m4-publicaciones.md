@@ -56,8 +56,11 @@ GET /api/publish?from=&to=&state=&contentId=&correlationId=&ownerId=&cursor=&lim
 Authorization: Bearer <token>
 ```
 
-Devuelve `{ items, nextCursor, hasMore }`, ordenado por `updatedAt` y
-`publishId`, con paginación por cursor. Cada elemento trae `publishId`,
+Devuelve `{ items, nextCursor, hasMore }` en el orden en que se confirmaron
+los cambios, con paginación por cursor. `nextCursor` es el punto de corte de
+la proyección: ningún cambio sin entregar queda antes de él (issue #23,
+[ADR-0014](../ADR/0014-cursor-por-turno-de-cambio-confirmado.md)). Cada
+elemento trae `publishId`,
 `contentId`, `ownerId`, `state`, `scheduleAt`, `timezone`, `attempts`,
 `version`, `youtubeVideoId`, `lastError`, `correlationId`, `createdAt` y
 `updatedAt`. Detalle de parámetros y ejemplo:
@@ -69,6 +72,14 @@ Devuelve `{ items, nextCursor, hasMore }`, ordenado por `updatedAt` y
 | De usuario con `role: admin` | Todas |
 | De servicio con `role: publish-reader` | Todas, para reconstruir la proyección. M4 aplica después su autorización por destinatario. |
 | Otro token de servicio | `403 UNAUTHORIZED` |
+
+Para el detalle del Dashboard de una persona alcanza con su propio JWT, el
+que reenvía el gateway: M3 limita el resultado a sus publicaciones. Si esa
+persona pide el `ownerId` de otra cuenta, recibe `200` con la lista vacía. El
+título no está en M3: se pide a M1 con el `contentId`
+(`GET /api/content/{contentId}/metadata` → `metadata.title`). Semántica de
+cada campo, fechas y paginación: [`contratos/rest.md`](contratos/rest.md) →
+«Historial de publicaciones».
 
 ## Paso 4 · Reconciliación
 
@@ -86,11 +97,15 @@ Reglas completas en [`contratos/eventos.md`](contratos/eventos.md) →
 - **Varios intentos:** no emiten eventos al aceptarse; se ven en `attempts`.
 - **Reprogramación:** no existe; una nueva programación es otro `publishId`.
 - **Cambio de dueño:** no se permite.
-- **Borradas o canceladas:** no se borran filas; `cancelled` es final y hoy
-  ningún flujo de la API lo produce.
-- **Lo anterior a M4 o lo perdido en una caída:** recorrer `GET /api/publish`
-  con el cursor desde el principio o desde el último `nextCursor` guardado, y
-  aplicar cada fila cuya `version` sea mayor que la de la proyección.
+- **Canceladas:** `cancelled` es final y hoy ningún flujo de la API lo
+  produce.
+- **Borradas:** no existen; ningún flujo borra filas.
+- **Lo anterior a M4 o lo perdido en una caída:** sincronizar desde el último
+  `nextCursor` guardado (o desde el principio) y aplicar cada fila cuya
+  `version` sea mayor que la de la proyección. Arranque, sincronización por
+  evento y pasada periódica, paso a paso:
+  [`contratos/eventos.md`](contratos/eventos.md) → «Proyección del
+  consumidor y punto de corte».
 
 ## Paso 5 · Autenticación
 
@@ -138,3 +153,8 @@ PostgreSQL y RabbitMQ reales, reproducibles con
   eventos con `ownerId: null`.
 - Resolver cada evento a su `publishId` con `contentId` + `correlationId`
   hasta que el payload lo traiga (propuesta §5.4).
+- Guardar el `nextCursor` como punto de corte, en la misma transacción que
+  las filas de la proyección (M4 #33).
+- Devolver `data.items` en `GET /api/dashboard` y que la UI los muestre en la
+  tabla de detalle. En la prueba del issue #23 el M3 ya respondía `200` con
+  la fila. El título se pide a M1.
