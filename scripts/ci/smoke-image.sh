@@ -103,7 +103,7 @@ import pika
 with pika.BlockingConnection(pika.URLParameters(os.environ["AMQP_URL"])) as connection:
     channel = connection.channel()
     channel.exchange_declare(exchange="pubtube.events", exchange_type="topic", durable=True)
-    channel.queue_declare(queue="smoke-events")
+    channel.queue_declare(queue="smoke-events", durable=True)
     channel.queue_bind(
         queue="smoke-events", exchange="pubtube.events", routing_key="m3.publish.#",
     )
