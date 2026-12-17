@@ -27,6 +27,9 @@ curl http://localhost:8000/api/health
 
 Documentación interactiva: <http://localhost:8000/docs>
 
+La [guía de publicación y despliegue](docs/publicacion-ghcr.md) describe la
+imagen multiarch y el consumo desde M4.
+
 > `.env` **no se versiona**. Genere `JWT_SECRET_KEY` con
 > `openssl rand -hex 32` y cambie `POSTGRES_PASSWORD`. Para publicar en
 > YouTube, siga [`docs/oauth-youtube.md`](docs/oauth-youtube.md).
