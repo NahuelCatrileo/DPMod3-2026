@@ -142,6 +142,7 @@ PY
 
 # El CMD vuelve a ejecutar Alembic sobre head y los datos deben seguir disponibles.
 docker restart "$module" >/dev/null
+m3="http://$(docker port "$module" 8000/tcp)"
 wait_for 45 health
-published >/dev/null
+wait_for 30 published >/dev/null
 echo 'PostgreSQL upgrade/restart, M3 health, Gateway JWT, scheduler and RabbitMQ verified.'
