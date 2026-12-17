@@ -164,7 +164,14 @@ def list_publications(
         max_length=255,
         description="Con un token de usuario solo puede reducir el resultado a lo propio.",
     ),
-    cursor: str | None = Query(default=None, max_length=512),
+    cursor: str | None = Query(
+        default=None,
+        max_length=512,
+        description=(
+            "El `nextCursor` de la respuesta anterior. Es también el punto de corte "
+            "de la sincronización: ningún cambio sin entregar queda antes de él (ADR-0014)."
+        ),
+    ),
     limit: int = Query(default=history.DEFAULT_LIMIT, ge=1, le=history.MAX_LIMIT),
 ) -> PublicationPage:
     page = history.list_publications(

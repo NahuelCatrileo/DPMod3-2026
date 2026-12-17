@@ -213,12 +213,24 @@ def test_un_cambio_posterior_reaparece_desde_el_ultimo_cursor(anon_client, ana, 
     assert (item["state"], item["version"]) == ("published", 3)
 
 
+def _b64(data):
+    import base64
+    import json
+
+    return base64.urlsafe_b64encode(json.dumps(data).encode()).decode().rstrip("=")
+
+
 @pytest.mark.parametrize(
     "cursor",
     [
         "no-es-base64-%%%",
         "e30",  # {} en base64
-        encode_cursor(Cursor(datetime.now(timezone.utc), "x")).replace("e", "f", 3),
+        encode_cursor(Cursor(5)).replace("e", "f", 3),
+        _b64([]),
+        _b64({"s": -1}),
+        _b64({"s": "3"}),
+        _b64({"s": True}),
+        _b64({"u": "2026-12-17T10:00:00", "i": "x"}),  # cursor anterior sin zona
     ],
 )
 def test_un_cursor_invalido_responde_422(anon_client, ana, cursor):

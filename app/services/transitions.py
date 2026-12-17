@@ -37,7 +37,7 @@ from app.domain.states import (
     PublishState,
     transition,
 )
-from app.infra.models import Publication
+from app.infra.models import Publication, next_change_seq
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +84,12 @@ def transition_conditionally(
         )
         raise
 
+    # Issue #23 (ADR-0014): el turno se reserva primero y se mantiene hasta el
+    # commit de abajo. Una escritura que confirme después tendrá un turno
+    # mayor, así que GET /api/publish no puede saltearse este cambio. Si el
+    # UPDATE no encuentra la fila, el turno queda sin usar: es un hueco y no
+    # afecta al cursor.
+    change_seq = next_change_seq(session)
     result = session.execute(
         update(Publication)
         .where(
@@ -92,10 +98,14 @@ def transition_conditionally(
         )
         .values(
             state=new_state.value,
+            # Se toma después del turno, así `updatedAt` respeta el orden de
+            # confirmación (salvo que el reloj retroceda). El cursor no
+            # depende de esto.
             updated_at=datetime.now(dt_timezone.utc),
             # ADR-0011: se incrementa en el mismo UPDATE condicional, así dos
             # ejecuciones nunca escriben la misma versión.
             version=Publication.version + 1,
+            change_seq=change_seq,
             **values,
         )
     )
