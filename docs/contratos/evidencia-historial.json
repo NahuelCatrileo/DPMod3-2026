@@ -1,0 +1,202 @@
+{
+  "issue": 23,
+  "fecha": "2026-12-17",
+  "m3": "f98e938 (HEAD)",
+  "alembic": "0006 (head)",
+  "recienProgramada": {
+    "pedido": {
+      "metodo": "POST /api/publish/schedule",
+      "cabeceras": {
+        "X-Correlation-Id": "correlation-1"
+      },
+      "cuerpo": {
+        "contentId": "c-dashboard-xxxx",
+        "scheduleAt": "2026-12-17T20:03:31Z",
+        "timezone": "America/Santiago"
+      }
+    },
+    "respuesta202": {
+      "publishId": "publish-1",
+      "state": "pending",
+      "scheduleAt": "2026-12-17T20:03:31Z",
+      "timezone": "America/Santiago",
+      "correlationId": "correlation-1"
+    },
+    "historialDeLaCuenta": {
+      "pedido": "GET /api/publish?limit=10 (token de la cuenta A)",
+      "respuesta": {
+        "items": [
+          {
+            "publishId": "publish-1",
+            "contentId": "c-dashboard-xxxx",
+            "ownerId": "cuenta-A",
+            "state": "pending",
+            "scheduleAt": "2026-12-17T20:03:31Z",
+            "timezone": "America/Santiago",
+            "attempts": 0,
+            "version": 1,
+            "youtubeVideoId": null,
+            "lastError": null,
+            "correlationId": "correlation-1",
+            "createdAt": "2026-12-17T18:03:31.797976Z",
+            "updatedAt": "2026-12-17T18:03:31.797982Z"
+          }
+        ],
+        "nextCursor": "eyJzIjoxfQ",
+        "hasMore": false
+      }
+    },
+    "historialDeOtraCuenta": {
+      "pedido": "GET /api/publish?ownerId=<cuenta-A> (token de la cuenta B)",
+      "respuesta": {
+        "items": [],
+        "nextCursor": null,
+        "hasMore": false
+      }
+    },
+    "servicioSinRolDeLectura": {
+      "pedido": "GET /api/publish",
+      "respuesta403": {
+        "status": "error",
+        "code": "UNAUTHORIZED",
+        "message": "Listar publicaciones requiere un token de usuario o un token de servicio con role 'publish-reader'."
+      }
+    }
+  },
+  "paginacion": {
+    "pedido": "GET /api/publish?limit=2 (token de la cuenta A, 5 publicaciones)",
+    "primeraPagina": {
+      "items": [
+        {
+          "publishId": "publish-1",
+          "contentId": "c-dashboard-xxxx",
+          "ownerId": "cuenta-A",
+          "state": "pending",
+          "scheduleAt": "2026-12-17T20:03:31Z",
+          "timezone": "America/Santiago",
+          "attempts": 0,
+          "version": 1,
+          "youtubeVideoId": null,
+          "lastError": null,
+          "correlationId": "correlation-1",
+          "createdAt": "2026-12-17T18:03:31.797976Z",
+          "updatedAt": "2026-12-17T18:03:31.797982Z"
+        },
+        {
+          "publishId": "publish-2",
+          "contentId": "c-pag-0-xxxx",
+          "ownerId": "cuenta-A",
+          "state": "pending",
+          "scheduleAt": "2026-12-17T20:03:31Z",
+          "timezone": "UTC",
+          "attempts": 0,
+          "version": 1,
+          "youtubeVideoId": null,
+          "lastError": null,
+          "correlationId": "correlation-2",
+          "createdAt": "2026-12-17T18:03:31.988535Z",
+          "updatedAt": "2026-12-17T18:03:31.988538Z"
+        }
+      ],
+      "nextCursor": "eyJzIjoyfQ",
+      "hasMore": true
+    },
+    "hasMorePorPagina": [
+      true,
+      true,
+      false
+    ],
+    "paginaVaciaConElUltimoCursor": {
+      "items": [],
+      "nextCursor": "eyJzIjo1fQ",
+      "hasMore": false
+    }
+  },
+  "cambioEntrePaginas": {
+    "descripcion": "X e Y se programan; la página 1 (limit=1) entrega X pendiente. El scheduler publica las dos y la página 2 se pide con el nextCursor de la página 1.",
+    "pagina1": {
+      "items": [
+        {
+          "publishId": "publish-3",
+          "contentId": "c-x-xxxx",
+          "ownerId": "cuenta-B",
+          "state": "pending",
+          "scheduleAt": "2026-12-17T18:03:35Z",
+          "timezone": "UTC",
+          "attempts": 0,
+          "version": 1,
+          "youtubeVideoId": null,
+          "lastError": null,
+          "correlationId": "correlation-3",
+          "createdAt": "2026-12-17T18:03:32.233309Z",
+          "updatedAt": "2026-12-17T18:03:32.233313Z"
+        }
+      ],
+      "nextCursor": "eyJzIjo2fQ",
+      "hasMore": true
+    },
+    "siguientesPaginas": [
+      {
+        "publishId": "publish-3",
+        "contentId": "c-x-xxxx",
+        "ownerId": "cuenta-B",
+        "state": "published",
+        "scheduleAt": "2026-12-17T18:03:35Z",
+        "timezone": "UTC",
+        "attempts": 1,
+        "version": 3,
+        "youtubeVideoId": "fb289c6b439",
+        "lastError": null,
+        "correlationId": "correlation-3",
+        "createdAt": "2026-12-17T18:03:32.233309Z",
+        "updatedAt": "2026-12-17T18:03:35.234544Z"
+      },
+      {
+        "publishId": "publish-4",
+        "contentId": "c-y-xxxx",
+        "ownerId": "cuenta-B",
+        "state": "published",
+        "scheduleAt": "2026-12-17T18:03:37Z",
+        "timezone": "UTC",
+        "attempts": 1,
+        "version": 3,
+        "youtubeVideoId": "f85ba2766b6",
+        "lastError": null,
+        "correlationId": "correlation-4",
+        "createdAt": "2026-12-17T18:03:32.266221Z",
+        "updatedAt": "2026-12-17T18:03:37.239944Z"
+      }
+    ],
+    "hasMorePorPagina": [
+      true,
+      false
+    ]
+  },
+  "proyeccionGuiadaPorEventos": {
+    "eventosProcesados": 9,
+    "eventosReflejadosTrasSincronizar": 9,
+    "filasProyectadas": 7,
+    "filasEnLaBase": 7
+  },
+  "carrera": {
+    "descripcion": "P toma turno (pending -> cancelled) y demora su commit; mientras, la cuenta B programa Q y el M4 lee desde su corte. Después confirma P y el M4 lee desde el nextCursor de esa lectura.",
+    "qConfirmoAntesQueP": false,
+    "lecturaMientrasPNoConfirmaba": [],
+    "lecturaDespues": [
+      [
+        "P",
+        "cancelled"
+      ],
+      [
+        "Q",
+        "pending"
+      ]
+    ],
+    "pApareceCancelada": true
+  },
+  "eliminaciones": {
+    "insertadas": 9,
+    "actualizadas": 5,
+    "borradas": 0
+  }
+}
