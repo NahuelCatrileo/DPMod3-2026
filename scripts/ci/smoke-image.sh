@@ -103,10 +103,9 @@ import pika
 with pika.BlockingConnection(pika.URLParameters(os.environ["AMQP_URL"])) as connection:
     channel = connection.channel()
     channel.exchange_declare(exchange="pubtube.events", exchange_type="topic", durable=True)
-    channel.queue_declare(queue="smoke-completed")
+    channel.queue_declare(queue="smoke-events")
     channel.queue_bind(
-        queue="smoke-completed", exchange="pubtube.events",
-        routing_key="m3.publish.completed",
+        queue="smoke-events", exchange="pubtube.events", routing_key="m3.publish.#",
     )
 PY
 
@@ -130,14 +129,15 @@ import pika
 
 with pika.BlockingConnection(pika.URLParameters(os.environ["AMQP_URL"])) as connection:
     channel = connection.channel()
-    for method, _, body in channel.consume("smoke-completed", auto_ack=True, inactivity_timeout=10):
-        assert method is not None, "RabbitMQ did not receive publish.completed"
+    messages = channel.consume("smoke-events", auto_ack=True, inactivity_timeout=10)
+    for expected in ("publish.scheduled", "publish.completed"):
+        method, _, body = next(messages)
+        assert method is not None, f"RabbitMQ did not receive {expected}"
         event = json.loads(body)
-        assert event["type"] == "publish.completed"
+        assert event["type"] == expected
         assert event["payload"]["contentId"] == "smoke-content"
-        assert event["payload"]["youtubeVideoId"] == sys.argv[1]
         assert event["payload"]["ownerId"] == "module-ci"
-        break
+    assert event["payload"]["youtubeVideoId"] == sys.argv[1]
 PY
 
 # El CMD vuelve a ejecutar Alembic sobre head y los datos deben seguir disponibles.

@@ -16,9 +16,9 @@ Las comprobaciones de PR, `main` y ejecuciones manuales siguen usando el CI.
    tras la descarga y las etiquetas OCI. Cada uno ejecuta el CMD sobre PostgreSQL
    16 y RabbitMQ 4 desechables, como en el Compose de M4. El smoke prueba el
    backfill de una fila de la revisión Alembic `0005`, `/health`, un token de M3
-   aceptado por el Gateway,
-   programación y consulta por Gateway, publicación simulada por el scheduler,
-   entrega del evento en RabbitMQ y reinicio sobre la misma base.
+   aceptado por el Gateway, programación y consulta por Gateway, publicación
+   simulada por el scheduler, entrega de `publish.scheduled` y
+   `publish.completed` en RabbitMQ y reinicio sobre la misma base.
 4. Con ambos smokes en verde, la promoción registra `sha-<SHA completo>` y
    actualiza `develop` si el commit sigue siendo la punta de `dev`. Las
    promociones son seriales y el CI comprueba el digest de los tags escritos.
