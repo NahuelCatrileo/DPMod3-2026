@@ -250,6 +250,7 @@ def _fail_if_state(
                 error_code=error_code.value,
                 attempt=pub.attempts,
                 reason=reason,
+                owner_id=pub.owner_id,
             ),
             correlation_id=pub.correlation_id,
         )

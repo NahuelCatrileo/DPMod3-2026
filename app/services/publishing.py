@@ -291,6 +291,9 @@ def _mark_published(
                 published_at_iso=published_at.isoformat(timespec="seconds").replace(
                     "+00:00", "Z"
                 ),
+                # Leído de la fila (la transición acaba de refrescarla): el job
+                # corre sin token, el dueño es el que quedó al programar.
+                owner_id=publication.owner_id,
             ),
             correlation_id=correlation_id,
         )
@@ -343,6 +346,7 @@ def _mark_failed(
                 error_code=error_code.value,
                 attempt=attempt,
                 reason=reason,
+                owner_id=publication.owner_id,
             ),
             correlation_id=correlation_id,
         )

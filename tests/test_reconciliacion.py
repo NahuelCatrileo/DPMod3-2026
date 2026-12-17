@@ -32,7 +32,14 @@ def pausado(monkeypatch, real_scheduler):
     s.shutdown(wait=False)
 
 
-def fila(session, estado: PublishState, schedule_at: datetime, attempts: int = 0) -> Publication:
+def fila(
+    session,
+    estado: PublishState,
+    schedule_at: datetime,
+    attempts: int = 0,
+    owner_id: str | None = None,
+) -> Publication:
+    """Sin `owner_id`, la fila es como las anteriores a la migración 0003."""
     pub = Publication(
         id=str(uuid.uuid4()),
         content_id=f"c-{uuid.uuid4().hex[:8]}",
@@ -41,6 +48,7 @@ def fila(session, estado: PublishState, schedule_at: datetime, attempts: int = 0
         timezone="America/Santiago",
         attempts=attempts,
         correlation_id=str(uuid.uuid4()),
+        owner_id=owner_id,
     )
     session.add(pub)
     session.commit()
@@ -70,6 +78,39 @@ def test_pendiente_vencida_pasa_a_failed_y_emite_evento(session, events, pausado
     assert evento["payload"]["attempt"] == 0
     assert evento["payload"]["contentId"] == pub.content_id
     assert evento["correlationId"] == pub.correlation_id
+
+
+@pytest.mark.parametrize("dueno", ["user-ana", None], ids=["con-dueno", "sin-dueno"])
+def test_la_vencida_emite_publish_failed_con_el_dueno_persistido(
+    session, events, pausado, dueno
+):
+    """Issue #24 · La reconciliación también emite `ownerId`: el de la fila, o
+    `null` si es anterior a la migración 0003. Nunca otro."""
+    pub = fila(
+        session, PublishState.PENDING, AHORA - margen() - timedelta(seconds=1), owner_id=dueno
+    )
+
+    reconcile_publications(now=AHORA)
+
+    (evento,) = events.events_of_type("publish.failed")
+    assert "ownerId" in evento["payload"]
+    assert evento["payload"]["ownerId"] == dueno
+    assert evento["correlationId"] == pub.correlation_id
+
+
+def test_la_interrumpida_sin_intentos_conserva_el_dueno(session, events, pausado):
+    fila(
+        session,
+        PublishState.PUBLISHING,
+        AHORA - timedelta(minutes=1),
+        attempts=get_settings().PUBLISH_MAX_ATTEMPTS,
+        owner_id="user-beto",
+    )
+
+    reconcile_publications(now=AHORA, startup=True)
+
+    (evento,) = events.events_of_type("publish.failed")
+    assert evento["payload"]["ownerId"] == "user-beto"
 
 
 def test_pendiente_justo_en_el_limite_del_margen_no_vence(session, events, pausado):

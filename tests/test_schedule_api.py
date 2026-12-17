@@ -98,8 +98,10 @@ def test_emite_publish_scheduled_con_el_envelope_acordado(client, events):
     assert envelope["version"] == 1
     assert envelope["source"] == "module-3"
     # Payload exacto del catálogo: ni un campo de más.
-    assert set(envelope["payload"]) == {"contentId", "scheduleAt", "timezone"}
+    assert set(envelope["payload"]) == {"contentId", "scheduleAt", "timezone", "ownerId"}
     assert envelope["payload"]["contentId"] == "c-005"
+    # Issue #24: el `sub` del token que programó (make_token usa "test").
+    assert envelope["payload"]["ownerId"] == "test"
 
 
 def test_correlation_id_de_la_cabecera_se_propaga(client, events):

@@ -136,6 +136,8 @@ def schedule_publication(
                 "+00:00", "Z"
             ),
             tz_name=tz_name,
+            # El valor persistido, el mismo que emitirá el scheduler (issue #24).
+            owner_id=publication.owner_id,
         ),
         correlation_id=publication.correlation_id,
         causation_id=causation_id,
