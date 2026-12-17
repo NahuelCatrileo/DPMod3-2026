@@ -64,6 +64,9 @@ Alternativa 3:
   entregada vuelve a aparecer más adelante con su versión nueva; ninguna se
   saltea. El mismo cursor sirve para paginar y para retomar la siguiente
   reconciliación.
+  **Reemplazado por ADR-0014 (issue #23):** el orden por `updatedAt` podía
+  saltearse un cambio confirmado fuera de orden. Ahora se ordena por el turno
+  en que se confirmó cada cambio, y los cursores viejos se siguen aceptando.
 - **`version` también en `GET /api/publish/{id}/status`**, como campo nuevo de
   la respuesta.
 - **Alcance del listado:**
@@ -93,6 +96,10 @@ Alternativa 3:
   dueño. Es el mismo valor que entrega la API y vale `null` en las
   publicaciones sin dueño. `publishId` y `sequence` siguen en la propuesta
   §5.4. Contrato: `docs/contratos/eventos.md`, versión 3.
+- **Actualización (issue #23, ADR-0014):** el cursor ahora es un punto de
+  corte estable. Ningún cambio sin entregar queda antes de `nextCursor`,
+  aunque haya escrituras concurrentes. El M4 lo usa como watermark de su
+  proyección.
 - Mientras el payload no traiga la versión, el orden entre eventos de una
   misma publicación se deduce del tipo: cada publicación emite un solo
   `publish.scheduled` y a lo sumo un evento final (`completed` o `failed`,

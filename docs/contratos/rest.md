@@ -224,37 +224,44 @@ YouTube no cambian.
 { "status": "error", "code": "SCHEDULE_CONFLICT", "message": "..." }
 ```
 
-## Historial de publicaciones (ADR-0011)
+## Historial de publicaciones (ADR-0011, ADR-0014)
 
-`GET /api/publish` devuelve las publicaciones ordenadas por `updatedAt` y,
-ante empate, por `publishId`. Es la consulta con la que otro módulo recupera
-lo que pasó antes de conectarse a los eventos o mientras estuvo caído.
+`GET /api/publish` devuelve las publicaciones **en el orden en que se
+confirmaron sus cambios**. Sirve para tres cosas: el detalle del Dashboard,
+recuperar lo que pasó antes de conectarse a los eventos o durante una caída,
+y mantener la proyección del M4.
+
+Está en `dev` desde la PR #20 (merge `4bfc298`, 2026-12-13, migración 0005).
+El punto de corte estable de ADR-0014 llega con la migración 0006 (issue #23).
 
 ```http
-GET /api/publish?from=2026-12-01T00:00:00Z&state=published&state=failed&limit=100
+GET /api/publish?limit=50
 Authorization: Bearer <jwt>
 ```
+
+Respuesta con una publicación recién programada, tomada de
+[`evidencia-historial.json`](evidencia-historial.json) (anonimizada):
 
 ```json
 {
   "items": [
     {
-      "publishId": "6f1c…",
-      "contentId": "c-001",
-      "ownerId": "3d2a…",
-      "state": "published",
-      "scheduleAt": "2026-12-12T18:00:00Z",
+      "publishId": "publish-1",
+      "contentId": "c-dashboard-xxxx",
+      "ownerId": "cuenta-A",
+      "state": "pending",
+      "scheduleAt": "2026-12-17T20:03:31Z",
       "timezone": "America/Santiago",
-      "attempts": 1,
-      "version": 3,
-      "youtubeVideoId": "6226af224c1",
+      "attempts": 0,
+      "version": 1,
+      "youtubeVideoId": null,
       "lastError": null,
-      "correlationId": "a9b0…",
-      "createdAt": "2026-12-12T17:00:00Z",
-      "updatedAt": "2026-12-12T18:00:02Z"
+      "correlationId": "correlation-1",
+      "createdAt": "2026-12-17T18:03:31.797976Z",
+      "updatedAt": "2026-12-17T18:03:31.797982Z"
     }
   ],
-  "nextCursor": "eyJ1Ijoi…",
+  "nextCursor": "eyJzIjoxfQ",
   "hasMore": false
 }
 ```
@@ -268,23 +275,88 @@ Authorization: Bearer <jwt>
 | `cursor` | El `nextCursor` de la respuesta anterior. Es opaco: no se arma a mano. |
 | `limit` | De 1 a 200. Por defecto, 50. |
 
-- **`ownerId`** es el `sub` del token que programó la publicación (el UUID de
-  la cuenta o el `client_id` del servicio). No viene del cuerpo de ninguna
-  petición y no cambia. Es `null` en las publicaciones anteriores a la
-  migración 0003.
-- **`version`** empieza en 1 y sube en 1 con cada cambio de estado, también
-  con los que no emiten evento (`publishing`, reintentos). Ante dos lecturas
-  de la misma publicación, vale la de `version` más alta.
-- **Paginación:** se pide con `cursor=nextCursor` mientras `hasMore` sea
-  `true`. Una publicación que cambia de estado después de entregada vuelve a
-  aparecer más adelante con su `version` nueva; ninguna se saltea.
-- **Sincronización continua:** el último `nextCursor` sirve para la próxima
-  consulta. Si no hubo cambios, la respuesta trae `items: []` y el mismo
-  cursor. `nextCursor` solo es `null` si no hubo resultados y no se mandó
-  cursor.
+### Qué token usar
 
-Las reglas para combinar este historial con los eventos están en
-[`eventos.md`](eventos.md) → «Identificar y reconciliar publicaciones».
+| Uso | Token | Qué devuelve |
+|---|---|---|
+| Detalle del Dashboard de una persona | El JWT de esa persona, que el gateway reenvía | Solo sus publicaciones. No hace falta `ownerId`. |
+| Proyección del M4 | Cliente `module-4` con `role: publish-reader` (`POST /api/auth/token`) | Todas. El M4 filtra por `ownerId` y aplica su propia autorización. |
+| Cuenta con `role: admin` | Su JWT | Todas |
+| Cualquier otro servicio | — | `403 UNAUTHORIZED` |
+| Sin token o con un token inválido | — | `401 UNAUTHORIZED` |
+
+**Historial de otra cuenta.** Con un token de usuario,
+`ownerId=<id de otra cuenta>` responde `200` con
+`{"items": [], "nextCursor": null, "hasMore": false}`. El filtro reduce y
+nunca amplía, y la respuesta no revela si la otra cuenta tiene publicaciones.
+`GET /api/publish/{id}/status` sobre una publicación ajena responde `404`.
+
+### Campos de cada fila
+
+Los trece campos son parte del contrato: no se quitan ni se renombran sin el
+procedimiento §5.4. «Fijo» significa que el valor no cambia después de
+programar.
+
+| Campo | Tipo | Semántica | ¿Cambia? |
+|---|---|---|---|
+| `publishId` | UUID | Id de la publicación. Una nueva programación del mismo contenido es otro `publishId`. | Fijo |
+| `contentId` | string (≤ 64) | Id del contenido en M1. | Fijo |
+| `ownerId` | string o `null` | `sub` del token que programó: el `id` de la cuenta (`GET /api/auth/me`) o el `client_id` de un servicio. `null` solo en filas anteriores a la migración 0003. | Fijo |
+| `state` | enum | `pending`, `publishing`, `published`, `failed` o `cancelled`. | Cambia |
+| `scheduleAt` | ISO-8601 UTC (`Z`) | Instante programado. El reintento manual no lo cambia. | Fijo |
+| `timezone` | IANA | La zona que se pidió al programar, para mostrar `scheduleAt` en hora local. | Fijo |
+| `attempts` | entero ≥ 0 | Intentos de publicación consumidos. | Cambia |
+| `version` | entero ≥ 1 | Empieza en 1 y sube en 1 con cada cambio de estado, también con los que no emiten evento (`publishing`, reintentos). Ante dos lecturas, vale la mayor. | Cambia |
+| `youtubeVideoId` | string o `null` | Id del video en YouTube, cuando `state` es `published`. | Cambia |
+| `lastError` | string o `null` | `CODIGO: motivo` del último fallo. | Cambia |
+| `correlationId` | string (≤ 36) | El `X-Correlation-Id` con que se programó, o uno generado. Es el mismo en todos los eventos de la publicación. | Fijo |
+| `createdAt` | ISO-8601 UTC (`Z`) | Cuándo se programó. | Fijo |
+| `updatedAt` | ISO-8601 UTC (`Z`) | Cuándo cambió la fila por última vez. Es lo que filtran `from` y `to`, pero no sirve para ordenar ni para paginar. | Cambia |
+
+**Fechas.** Todas viajan en UTC con sufijo `Z`. `createdAt` y `updatedAt`
+pueden traer microsegundos. Hay que leerlas como ISO-8601 y no compararlas
+como texto.
+
+**Estados.** El significado de cada combinación de `state` y `attempts` está
+en «Semántica de `GET /status` con reintentos», más abajo. Los estados
+finales son `published`, `failed` (salvo un reintento manual, US-C7) y
+`cancelled`. La matriz completa está en
+[`estados-publicacion.md`](estados-publicacion.md).
+
+**Título.** M3 no guarda el título. Se obtiene de M1 con el `contentId`:
+`GET /api/content/{contentId}/metadata` devuelve `metadata.title`. Es el
+mismo endpoint que usa M3 para publicar (ver «Integración saliente con
+Módulo 1»). M1 versiona los metadatos, así que el título que se muestra es el
+de la versión actual y puede diferir del que se usó al publicar.
+
+### Paginación y punto de corte (ADR-0014)
+
+- Mientras `hasMore` sea `true`, hay más filas ya confirmadas: se piden con
+  `cursor=nextCursor`. Con `hasMore: false` no queda nada por ahora; lo que
+  cambie después aparece pidiendo desde el mismo `nextCursor`.
+- **`nextCursor` es el punto de corte (watermark).** Ningún cambio sin
+  entregar queda antes de él, aunque se haya confirmado mientras se
+  paginaba. Si no hubo cambios, la respuesta trae `items: []` y el mismo
+  cursor. Solo es `null` si no hubo resultados y no se mandó cursor.
+- Una publicación aparece **una vez por recorrido, con su último estado**. Si
+  cambia después de entregada, vuelve a aparecer más adelante con una
+  `version` mayor. Si cambia antes de llegar a su página, aparece una sola
+  vez, ya actualizada.
+- El cursor vale para la misma combinación de filtros. Para mantener una
+  proyección se pide **sin filtros o solo con `ownerId`**. Con `state`, una
+  fila que cambia de estado sale del filtro y la proyección no se entera. Con
+  `from`/`to` quedan afuera los cambios fuera del rango.
+- Un cursor de antes del issue #23 (`(updatedAt, publishId)`) se sigue
+  aceptando y la respuesta trae uno nuevo. Puede repetir alguna fila, que se
+  descarta por `version`.
+- **Eliminaciones: no existen.** Ningún flujo borra filas de `publication`.
+  `cancelled` es el estado final que ocupa ese lugar (hoy sin endpoint). Si
+  un día se agrega una baja, será un estado que llega por el mismo cursor, no
+  un `DELETE`. El M4 no necesita detectar borrados.
+
+Cómo combinar este historial con los eventos (arranque, sincronización por
+evento y pasada periódica): [`eventos.md`](eventos.md) → «Identificar y
+reconciliar publicaciones».
 
 ## Semántica de `GET /status` con reintentos (US-C5)
 

@@ -155,6 +155,7 @@ cobertura**. El umbral de la DoD es 70 %.
 | US-C3 · YouTube real | 8 | **En curso** (Sprint 3): OAuth listo (C3.1–C3.3), subida real con `videos.insert` reanudable (C3.5) y metadatos del M1 por REST (C3.4) | Archivo del video del M1 (C3.4), mapeo fino de errores (C3.6), pruebas y demo (C3.7–C3.8) |
 | US-C7 · Reintento manual | 3 | **Completa** (ADR-0013) | — |
 | Issue #11 · Cuentas de usuario y sesiones (pedido del Módulo 4) | — | **Completa y verificada a través del gateway en la VPS** (2026-12-07, ADR-0009, `docs/pruebas-issue-11.md`) | Nada para cerrar el issue. Para el navegador: HTTPS (o `AUTH_COOKIE_SECURE=false` en la VPS) y CORS o mismo origen (`docs/gateway-auth-usuarios.md` §4) |
+| Issue #23 · Historial de publicaciones para el Dashboard (pedido del Módulo 4) | — | **Contrato confirmado y punto de corte estable** (2026-12-17, ADR-0014 en Propuesta, `docs/pruebas-issue-23.md`) | Aceptar ADR-0014. Del lado del M4 y la UI: mostrar `data.items` en el Dashboard y la proyección de M4 #33 |
 
 **`failed` solo sale con el reintento manual (US-C7).** `POST
 /api/publish/{id}/now` devuelve una publicación `failed` a `pending` (matriz
@@ -344,6 +345,8 @@ app/
 - `docs/integracion-m4-publicaciones.md` — contrato de publicaciones para el
   Equipo D: eventos, historial (`GET /api/publish`), reconciliación y
   autenticación (ADR-0011). Pruebas en `docs/pruebas-contrato-m4.md`
+- `docs/pruebas-issue-23.md` — confirmación del historial para el Dashboard,
+  punto de corte de la paginación (ADR-0014) y verificación con dos cuentas
 - `scrum/actas/` — actas de sprint, con las decisiones registradas
 - `ADR/` — decisiones con alternativas evaluadas
 - `USO-IA.md` — declaración de uso de IA generativa (Anexo D)
