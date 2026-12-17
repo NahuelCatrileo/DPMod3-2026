@@ -12,8 +12,8 @@ Las comprobaciones de PR, `main` y ejecuciones manuales siguen usando el CI.
    y sube el índice candidato por digest. Un reintento reutiliza el digest de
    `sha-<SHA completo>` si el commit ya tiene un tag.
 3. Runners Linux nativos AMD64 y ARM64 descargan el candidato por digest y
-   verifican el índice, el manifiesto de su plataforma, el digest de la
-   configuración y las etiquetas OCI. Cada uno ejecuta el CMD sobre PostgreSQL
+   verifican el índice, el manifiesto de su plataforma, el digest registrado
+   tras la descarga y las etiquetas OCI. Cada uno ejecuta el CMD sobre PostgreSQL
    16 y RabbitMQ 3 desechables. El smoke prueba el backfill de una fila de la
    revisión Alembic `0005`, `/health`, un token de M3 aceptado por el Gateway,
    programación y consulta por Gateway, publicación simulada por el scheduler,

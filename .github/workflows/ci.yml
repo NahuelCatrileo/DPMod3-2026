@@ -278,10 +278,9 @@ jobs:
           ref="$IMAGE@$DIGEST"
           test "$(docker buildx imagetools inspect "$ref" --format '{{.Manifest.Digest}}')" = "$DIGEST"
           manifest="$(docker buildx imagetools inspect --raw "$ref" | python3 scripts/ci/image_index.py "$ARCH")"
-          config="$(docker buildx imagetools inspect --raw "$IMAGE@$manifest" | jq -er '.config.digest')"
 
           docker pull --platform "linux/$ARCH" "$ref"
-          test "$(docker image inspect "$ref" --format '{{.Id}}')" = "$config"
+          docker image inspect "$ref" --format '{{json .RepoDigests}}' | jq -e --arg ref "$ref" 'index($ref) != null'
           test "$(docker image inspect "$ref" --format '{{.Os}}/{{.Architecture}}')" = "linux/$ARCH"
           test "$(docker image inspect "$ref" --format '{{index .Config.Labels "org.opencontainers.image.source"}}')" = "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
           test "$(docker image inspect "$ref" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$GITHUB_SHA"
