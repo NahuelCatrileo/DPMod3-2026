@@ -1,0 +1,84 @@
+{
+  "issue": 24,
+  "generado": "2026-12-17T14:20:31+00:00",
+  "nota": "Envelopes reales leídos de RabbitMQ (m3.publish.#) en scripts/verificacion_issue24. Los ids de cuenta, contentId y correlationId se reemplazaron por valores fijos.",
+  "ejemplos": {
+    "publish.completed": {
+      "id": "f7999047-524d-41ff-b689-b067a8ac553d",
+      "type": "publish.completed",
+      "version": 1,
+      "timestamp": "2026-12-17T14:20:30Z",
+      "correlationId": "00000000-0000-4000-9000-000000000003",
+      "causationId": "f7999047-524d-41ff-b689-b067a8ac553d",
+      "source": "module-3",
+      "payload": {
+        "contentId": "c-ejemplo-3",
+        "youtubeVideoId": "087358cfc49",
+        "publishedAt": "2026-12-17T14:20:30Z",
+        "ownerId": "00000000-0000-4000-8000-00000000a0a0"
+      }
+    },
+    "publish.completed (sin dueño)": {
+      "id": "e4cac9f4-d590-4bb6-a279-d87160fbff86",
+      "type": "publish.completed",
+      "version": 1,
+      "timestamp": "2026-12-17T14:20:28Z",
+      "correlationId": "00000000-0000-4000-9000-000000000006",
+      "causationId": "e4cac9f4-d590-4bb6-a279-d87160fbff86",
+      "source": "module-3",
+      "payload": {
+        "contentId": "c-ejemplo-6",
+        "youtubeVideoId": "3569ad61e88",
+        "publishedAt": "2026-12-17T14:20:28Z",
+        "ownerId": null
+      }
+    },
+    "publish.failed": {
+      "id": "5f2c68af-e7ce-465d-99f4-659bc8d0425a",
+      "type": "publish.failed",
+      "version": 1,
+      "timestamp": "2026-12-17T14:20:30Z",
+      "correlationId": "00000000-0000-4000-9000-000000000001",
+      "causationId": "5f2c68af-e7ce-465d-99f4-659bc8d0425a",
+      "source": "module-3",
+      "payload": {
+        "contentId": "c-ejemplo-1",
+        "errorCode": "OAUTH_ERROR",
+        "attempt": 1,
+        "reason": "Fallo simulado por el publicador mock (OAUTH_ERROR)",
+        "ownerId": "00000000-0000-4000-8000-00000000a0a0"
+      }
+    },
+    "publish.failed (sin dueño)": {
+      "id": "384056f1-a676-4471-bb98-05f53672956e",
+      "type": "publish.failed",
+      "version": 1,
+      "timestamp": "2026-12-17T14:20:28Z",
+      "correlationId": "00000000-0000-4000-9000-000000000007",
+      "causationId": "384056f1-a676-4471-bb98-05f53672956e",
+      "source": "module-3",
+      "payload": {
+        "contentId": "c-ejemplo-7",
+        "errorCode": "PUBLISH_FAILED",
+        "attempt": 0,
+        "reason": "Publicación vencida: el scheduler no la disparó a tiempo (atraso de 7201 s, margen de 3600 s)",
+        "ownerId": null
+      }
+    },
+    "publish.scheduled": {
+      "id": "f2cf365a-ae78-463e-b392-7cd64456957e",
+      "type": "publish.scheduled",
+      "version": 1,
+      "timestamp": "2026-12-17T14:20:26Z",
+      "correlationId": "00000000-0000-4000-9000-000000000003",
+      "causationId": "f2cf365a-ae78-463e-b392-7cd64456957e",
+      "source": "module-3",
+      "payload": {
+        "contentId": "c-ejemplo-3",
+        "scheduleAt": "2026-12-17T14:20:30Z",
+        "timezone": "UTC",
+        "ownerId": "00000000-0000-4000-8000-00000000a0a0"
+      }
+    }
+  }
+}
