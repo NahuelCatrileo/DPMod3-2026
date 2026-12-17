@@ -40,7 +40,7 @@ docker run -d --name "$postgres" --network "$network" --network-alias postgres \
   postgres:16-alpine >/dev/null
 docker run -d --name "$rabbit" --network "$network" --network-alias rabbitmq \
   -e RABBITMQ_DEFAULT_USER=smoke -e RABBITMQ_DEFAULT_PASS=smoke \
-  rabbitmq:3-alpine >/dev/null
+  rabbitmq:4-management >/dev/null
 wait_for 45 docker exec "$postgres" pg_isready -q -h 127.0.0.1 -U smoke -d smoke
 # La CLI de Erlang puede crear la cookie mientras el broker todavía arranca.
 wait_for 45 docker exec --user rabbitmq "$rabbit" rabbitmq-diagnostics -q check_port_connectivity >/dev/null 2>&1

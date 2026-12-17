@@ -14,8 +14,9 @@ Las comprobaciones de PR, `main` y ejecuciones manuales siguen usando el CI.
 3. Runners Linux nativos AMD64 y ARM64 descargan el candidato por digest y
    verifican el índice, el manifiesto de su plataforma, el digest registrado
    tras la descarga y las etiquetas OCI. Cada uno ejecuta el CMD sobre PostgreSQL
-   16 y RabbitMQ 3 desechables. El smoke prueba el backfill de una fila de la
-   revisión Alembic `0005`, `/health`, un token de M3 aceptado por el Gateway,
+   16 y RabbitMQ 4 desechables, como en el Compose de M4. El smoke prueba el
+   backfill de una fila de la revisión Alembic `0005`, `/health`, un token de M3
+   aceptado por el Gateway,
    programación y consulta por Gateway, publicación simulada por el scheduler,
    entrega del evento en RabbitMQ y reinicio sobre la misma base.
 4. Con ambos smokes en verde, la promoción registra `sha-<SHA completo>` y
@@ -94,8 +95,9 @@ Cuando M4 decida adoptar la imagen, debe retirar `build:` de ese servicio
 y usar `image: ghcr.io/nahuelcatrileo/dpmod3-2026:develop` o fijar el digest
 verificado. El host debe poder descargar desde GHCR. Conserva el comando que
 inyecta el Docker Secret, el healthcheck Python existente, las redes, la
-base persistente y el destino `MODULE3_URL=http://module3-api:8000`. Para AMQP,
-asegura la conectividad con RabbitMQ de M2 y configura `AMQP_URL` en ese
-entorno. Coordina la recreación de una sola instancia y verifica las rutas
+base persistente y el destino `MODULE3_URL=http://module3-api:8000`. Si se usa
+el broker del Compose, añade `module2-internal` a las redes de `module3-api`
+y configura `AMQP_URL` con el host `rabbitmq:5672`, el vhost y las credenciales
+asignadas. Coordina la recreación de una sola instancia y verifica las rutas
 después del cambio. El seguimiento automático de `develop` mediante WUD
 requiere una decisión de operación en M4.
