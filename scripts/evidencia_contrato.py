@@ -57,6 +57,9 @@ doble = LogEventPublisher()
 set_event_publisher(doble)
 
 CORRELATION_ID = "corr-evidencia-2026-09-10"
+# Issue #24: `ownerId` es el `sub` de quien programó. Valor ficticio: la
+# evidencia no lleva ids de cuentas reales.
+OWNER_ID = "00000000-0000-4000-8000-00000000a0a0"
 
 
 def _flujo(content_id: str, falla: bool) -> None:
@@ -78,6 +81,7 @@ def _flujo(content_id: str, falla: bool) -> None:
             schedule_at=datetime.now(timezone.utc) + timedelta(minutes=5),
             tz_name="America/Santiago",
             correlation_id=CORRELATION_ID if not falla else f"{CORRELATION_ID}-fail",
+            owner_id=OWNER_ID,
         )
     finally:
         session.close()
@@ -111,6 +115,9 @@ salida = {
         "Payload exacto de metadata.updated y fecha de disponibilidad. ¿Equipo A?",
         "Bindings definitivos de M2 para m3.publish.# y red de Compose con M4 "
         "(q.m4.experience).",
+        "Campo 'ownerId' en los tres payloads (issue #24, pedido de M4). Es aditivo "
+        "y el envelope sigue en version 1. Si M2 valida con additionalProperties:false, "
+        "¿acepta el campo?",
     ],
     "ejemplos": ejemplos,
 }

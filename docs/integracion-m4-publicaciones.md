@@ -6,10 +6,12 @@ su dueño, cómo recuperar el historial, cómo reconciliar, cómo autenticarse y
 qué se probó. La decisión y sus motivos están en
 [ADR-0011](../ADR/0011-historial-y-version-para-reconciliacion.md).
 
-**Resumen:** los payloads de los eventos **no cambian** por ahora. Agregarles
-`publishId`, `ownerId`, `status` y `sequence` se propone por el procedimiento
-§5.4, porque M2 también valida esos eventos. Mientras tanto, todo lo que falta
-en el evento se obtiene de `GET /api/publish`, que ya está disponible.
+**Resumen:** desde el issue #24, los tres eventos llevan `payload.ownerId`,
+el dueño persistido de la publicación. Con eso, M4 puede ubicar cada evento en
+la Actividad de su dueño sin consultar al M3. Agregar `publishId`, `state` y
+`sequence` se propone por el procedimiento §5.4, porque M2 también valida esos
+eventos. Mientras tanto, lo que falta en el evento se obtiene de
+`GET /api/publish`, que ya está disponible.
 
 ## Paso 1 · Transiciones y eventos
 
@@ -38,7 +40,7 @@ Envelope y payloads: [`contratos/eventos.md`](contratos/eventos.md).
 | Fecha de la transición | `envelope.timestamp` (UTC). En la API, `updatedAt`. |
 | `contentId` | `payload.contentId` |
 | `publishId` | API: `GET /api/publish?contentId=…&correlationId=…` |
-| `ownerId` | API, mismo pedido. Es el `sub` del token que programó: el `id` de la cuenta (`GET /api/auth/me`) o el `client_id` del servicio. Nunca viene del cliente y no cambia. |
+| `ownerId` | `payload.ownerId` en los tres eventos (issue #24), y también en la API. Es el `sub` del token que programó: el `id` de la cuenta (`GET /api/auth/me`) o el `client_id` del servicio. Nunca viene del cliente y no cambia. Vale `null` solo en publicaciones anteriores a la migración 0003: esas no se atribuyen a ninguna cuenta ([contrato](contratos/eventos.md#ownerid-dueño-de-la-publicación)). |
 | Estado | Implícito en el `type`; en la API, `state` (`pending`, `publishing`, `published`, `failed`, `cancelled`). |
 | Versión / secuencia | API: `version`, que sube con cada cambio de estado. |
 | Intento | `publish.failed.payload.attempt`; en la API, `attempts`. |
@@ -132,5 +134,7 @@ PostgreSQL y RabbitMQ reales, reproducibles con
 
 - Enrutar `GET /api/publish` en el gateway, con la query string completa.
 - Usar el cliente `module-4` con `role: publish-reader` para la proyección.
-- Resolver cada evento con `contentId` + `correlationId` hasta que el payload
-  traiga `publishId` y `ownerId`.
+- Tomar el dueño de `payload.ownerId` y no mostrar en ninguna Actividad los
+  eventos con `ownerId: null`.
+- Resolver cada evento a su `publishId` con `contentId` + `correlationId`
+  hasta que el payload lo traiga (propuesta §5.4).
