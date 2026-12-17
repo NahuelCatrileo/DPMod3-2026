@@ -38,6 +38,16 @@
 | Dev           | [Alonso]   |
 | Dev           | [Francisco]|
 
+# ROLES — Sprint 4
+
+| Rol           | Integrante |
+|---------------|------------|
+| Product Owner | [Francisco]|
+| Scrum Master  | [Christian]|
+| Dev           | [Hector]   |
+| Dev           | [Alonso]   |
+| Dev           | [Nahuel]   |
+
 ## Historial de rotación
 
 | Sprint   | Product Owner | Scrum Master |
@@ -46,3 +56,4 @@
 | Sprint 1 | [Christian]   | [Alonso]     |
 | Sprint 2 | [Hector]      | [Nahuel]     |
 | Sprint 3 | [Nahuel]      | [Hector]     |
+| Sprint 4 | [Francisco]   | [Christian]  |
