@@ -165,17 +165,20 @@ def _envelope(event_type: str = "publish.scheduled", correlation_id: str = "corr
             content_id="content-123",
             schedule_at_iso="2026-10-22T20:00:00Z",
             tz_name="America/Santiago",
+            owner_id="user-123",
         ),
         "publish.completed": payload_publish_completed(
             content_id="content-123",
             youtube_video_id="youtube-123",
             published_at_iso="2026-10-22T20:01:00Z",
+            owner_id="user-123",
         ),
         "publish.failed": payload_publish_failed(
             content_id="content-123",
             error_code="QUOTA_EXCEEDED",
             attempt=3,
             reason="sin cuota",
+            owner_id="user-123",
         ),
     }
     return build_envelope(

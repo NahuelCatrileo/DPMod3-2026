@@ -88,6 +88,11 @@ Alternativa 3:
   el payload no traiga `publishId` y `ownerId`. Cuando §5.4 se apruebe, esos
   campos y `sequence` (= `version`) se agregan al payload y la consulta queda
   solo para reconciliar.
+- **Actualización (issue #24):** `ownerId` ya viaja en los tres payloads, a
+  pedido del M4, que sin él no podía ubicar los eventos en la Actividad de su
+  dueño. Es el mismo valor que entrega la API y vale `null` en las
+  publicaciones sin dueño. `publishId` y `sequence` siguen en la propuesta
+  §5.4. Contrato: `docs/contratos/eventos.md`, versión 3.
 - Mientras el payload no traiga la versión, el orden entre eventos de una
   misma publicación se deduce del tipo: cada publicación emite un solo
   `publish.scheduled` y a lo sumo un evento final (`completed` o `failed`,

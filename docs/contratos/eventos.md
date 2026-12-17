@@ -1,8 +1,16 @@
 # Contrato de eventos — Módulo 3 (Equipo C)
 
-Versión 2 · Sprint 3 · Última actualización: 2026-12-08
+Versión 3 · Sprint 3 · Última actualización: 2026-12-17
 
 Fuente: Doc 1 §6.1 y §6.3 · Doc 3 §3.
+
+Cambios de la versión 3 (issue #24, pedido del Módulo 4):
+
+- Los tres payloads llevan **`ownerId`**: el dueño persistido de la
+  publicación. Vale `null` en las publicaciones sin dueño verificable. Detalle
+  en [«`ownerId`»](#ownerid-dueño-de-la-publicación).
+- Es un cambio **aditivo**: no se quita ni se renombra ningún campo. El
+  `version` del envelope sigue en `1` y las routing keys no cambian.
 
 Cambios de la versión 2 (issue de integración de eventos):
 
@@ -55,17 +63,50 @@ tocar el broker, para no publicar un mensaje que no rutea a ninguna cola.
 
 | `type` | Routing key | Cuándo | Payload |
 |---|---|---|---|
-| `publish.scheduled` | `m3.publish.scheduled` | Al aceptar `POST /api/publish/schedule` | `contentId`, `scheduleAt`, `timezone` |
-| `publish.completed` | `m3.publish.completed` | Publicación exitosa | `contentId`, `youtubeVideoId`, `publishedAt` |
-| `publish.failed` | `m3.publish.failed` | Fallo definitivo del intento: error no reintentable o intentos agotados (una publicación `failed` puede reintentarse manualmente, US-C7) | `contentId`, `errorCode`, `attempt`, `reason` |
+| `publish.scheduled` | `m3.publish.scheduled` | Al aceptar `POST /api/publish/schedule` | `contentId`, `scheduleAt`, `timezone`, `ownerId` |
+| `publish.completed` | `m3.publish.completed` | Publicación exitosa | `contentId`, `youtubeVideoId`, `publishedAt`, `ownerId` |
+| `publish.failed` | `m3.publish.failed` | Fallo definitivo del intento: error no reintentable o intentos agotados (una publicación `failed` puede reintentarse manualmente, US-C7) | `contentId`, `errorCode`, `attempt`, `reason`, `ownerId` |
 
 Ejemplos de payload:
 
 ```json
-{ "contentId": "c-001", "scheduleAt": "2026-10-22T20:00:00Z", "timezone": "America/Santiago" }
-{ "contentId": "c-001", "youtubeVideoId": "6226af224c1", "publishedAt": "2026-10-22T20:01:00Z" }
-{ "contentId": "c-001", "errorCode": "QUOTA_EXCEEDED", "attempt": 3, "reason": "..." }
+{ "contentId": "c-001", "scheduleAt": "2026-10-22T20:00:00Z", "timezone": "America/Santiago", "ownerId": "3d2a…" }
+{ "contentId": "c-001", "youtubeVideoId": "6226af224c1", "publishedAt": "2026-10-22T20:01:00Z", "ownerId": "3d2a…" }
+{ "contentId": "c-001", "errorCode": "QUOTA_EXCEEDED", "attempt": 3, "reason": "...", "ownerId": "3d2a…" }
 ```
+
+Envelopes completos leídos de RabbitMQ, anonimizados:
+[`evidencia-owner-id.json`](evidencia-owner-id.json).
+
+### `ownerId`: dueño de la publicación
+
+| | |
+|---|---|
+| Qué es | `publication.owner_id`: el `sub` del token que programó la publicación (ADR-0009). Con un token de usuario es el `id` de su cuenta, el mismo de `GET /api/auth/me`. Con un token de servicio es su `client_id`, que no corresponde a ninguna cuenta. |
+| De dónde sale | Siempre de la fila persistida, nunca del token de la petición en curso. El job del scheduler, que corre sin token, emite el mismo valor que la API. Un reintento manual pedido por un admin o un servicio (US-C7) no cambia el dueño. |
+| Cuándo cambia | Nunca. Se fija al programar. |
+| Presencia | La clave está siempre en los tres eventos. |
+| `null` | Solo en publicaciones anteriores a la migración 0003, que no guardaban dueño. |
+| Qué no es | No es un dato personal: no lleva correo ni nombre. |
+
+**Publicaciones sin dueño verificable (`ownerId: null`).** Tratamiento
+propuesto al Módulo 4 (issue #24):
+
+- M3 no completa el valor con ningún otro dato. No hay fuente confiable para
+  saber quién programó esas filas, así que nunca se atribuyen a otra cuenta.
+- El consumidor no las muestra en la Actividad privada de ninguna cuenta. Es lo
+  que M4 ya hace con un evento sin dueño verificable.
+- Siguen visibles en `GET /api/publish` para los administradores y los
+  servicios con `role: publish-reader`, como establece ADR-0011.
+
+**Confianza.** `source` lo declara quien publica. Un consumidor confía en
+`ownerId` porque el mensaje llega por las routing keys `m3.publish.*`, y solo
+el M3 debería tener credenciales para publicar en ellas. Esa restricción se
+configura en RabbitMQ (M2), no en este repositorio.
+
+> **Punto abierto con M2.** Si M2 valida los payloads con
+> `additionalProperties: false`, tiene que aceptar `ownerId` antes de que este
+> cambio llegue al entorno integrado. Si no, los eventos irían a su DLQ.
 
 `errorCode` solo toma valores de la lista registrada (Doc 1 §6.3). El mapeo de
 las respuestas de la YouTube Data API a esos códigos (HTTP + `reason` →
@@ -223,8 +264,8 @@ Sin `RABBITMQ_INTEGRATION=1` la prueba se salta sola; la suite normal usa
 
 ## Identificar y reconciliar publicaciones (ADR-0011)
 
-Los payloads de arriba **no cambian**. Agregar `publishId`, `ownerId`,
-`status` y `sequence` está propuesto por §5.4; mientras tanto, un consumidor
+El dueño ya viaja en el payload (`ownerId`, issue #24). Agregar `publishId`,
+`state` y `sequence` está propuesto por §5.4; mientras tanto, un consumidor
 (M4) obtiene esos datos de `GET /api/publish` (ver
 [`rest.md`](rest.md) → «Historial de publicaciones»).
 
@@ -240,7 +281,8 @@ GET /api/publish?contentId=<payload.contentId>&correlationId=<correlationId>
 Authorization: Bearer <token de servicio con role publish-reader>
 ```
 
-La respuesta trae `publishId`, `ownerId`, `state` y `version`. Si trae más de
+La respuesta trae `publishId`, `ownerId`, `state` y `version`. El `ownerId` de
+la API y el del payload son el mismo valor. Si trae más de
 una fila (un cliente reutilizó el mismo `X-Correlation-Id` para el mismo
 contenido), corresponde la de `createdAt` anterior más cercana al `timestamp`
 del evento.

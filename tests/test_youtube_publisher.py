@@ -237,7 +237,7 @@ def test_publish_completed_lleva_el_id_que_devolvio_youtube(session, events, tmp
     assert len(completados) == 1
     payload = completados[0]["payload"]
     # Campos exactos del catálogo (docs/contratos/eventos.md).
-    assert set(payload) == {"contentId", "youtubeVideoId", "publishedAt"}
+    assert set(payload) == {"contentId", "youtubeVideoId", "publishedAt", "ownerId"}
     assert payload["youtubeVideoId"] == VIDEO_ID
 
 

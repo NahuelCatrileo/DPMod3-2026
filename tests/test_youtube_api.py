@@ -63,7 +63,7 @@ _ENVELOPE_KEYS = {
     "source",
     "payload",
 }
-_PAYLOAD_KEYS = {"contentId", "youtubeVideoId", "publishedAt"}
+_PAYLOAD_KEYS = {"contentId", "youtubeVideoId", "publishedAt", "ownerId"}  # ownerId: issue #24
 
 
 # --- Constructores de HttpError --------------------------------------------

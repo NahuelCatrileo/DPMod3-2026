@@ -51,34 +51,55 @@ def build_envelope(
 
 # --- Payloads del catálogo (Doc 1 §6.1 / Doc 3 §3.3) -----------------------
 # Los campos son EXACTAMENTE los acordados. Agregar uno requiere §5.4.
+#
+# `ownerId` (issue #24): `publication.owner_id`, el `sub` del token que programó
+# la publicación. Se lee siempre de la fila persistida, nunca del token de la
+# petición en curso, así que el job del scheduler emite el mismo valor que la
+# API. Va en los tres eventos y la clave está siempre presente: vale `None`
+# (`null` en JSON) en las publicaciones anteriores a la migración 0003, que no
+# tienen dueño verificable. No hay valor de reemplazo: un evento sin dueño no
+# se atribuye a nadie. Lo pidió M4 (consumidor); falta que M2, que también
+# valida estos eventos, confirme que lo acepta (docs/contratos/eventos.md).
 
 
 def payload_publish_scheduled(
-    *, content_id: str, schedule_at_iso: str, tz_name: str
+    *, content_id: str, schedule_at_iso: str, tz_name: str, owner_id: str | None
 ) -> dict[str, Any]:
     return {
         "contentId": content_id,
         "scheduleAt": schedule_at_iso,
         "timezone": tz_name,
+        "ownerId": owner_id,
     }
 
 
 def payload_publish_completed(
-    *, content_id: str, youtube_video_id: str, published_at_iso: str
+    *,
+    content_id: str,
+    youtube_video_id: str,
+    published_at_iso: str,
+    owner_id: str | None,
 ) -> dict[str, Any]:
     return {
         "contentId": content_id,
         "youtubeVideoId": youtube_video_id,
         "publishedAt": published_at_iso,
+        "ownerId": owner_id,
     }
 
 
 def payload_publish_failed(
-    *, content_id: str, error_code: str, attempt: int, reason: str
+    *,
+    content_id: str,
+    error_code: str,
+    attempt: int,
+    reason: str,
+    owner_id: str | None,
 ) -> dict[str, Any]:
     return {
         "contentId": content_id,
         "errorCode": error_code,
         "attempt": attempt,
         "reason": reason,
+        "ownerId": owner_id,
     }

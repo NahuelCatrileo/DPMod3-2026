@@ -54,6 +54,7 @@ def test_job_publica_y_emite_publish_completed(session, events, publisher):
         "contentId",
         "youtubeVideoId",
         "publishedAt",
+        "ownerId",
     }
 
 
@@ -98,6 +99,7 @@ def test_fallo_definitivo_emite_publish_failed_al_primer_intento(session, events
             "errorCode",
             "attempt",
             "reason",
+            "ownerId",
         }
         assert fallidos[0]["payload"]["errorCode"] == ErrorCode.OAUTH_ERROR.value
         assert fallidos[0]["payload"]["attempt"] == 1
