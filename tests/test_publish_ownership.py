@@ -101,6 +101,17 @@ def test_un_usuario_admin_ve_todas(anon_client, ana):
     assert _estado(anon_client, admin, publish_id).status_code == 200
 
 
+def test_un_usuario_viewer_solo_ve_lo_suyo(anon_client, ana):
+    # Issue #27: viewer no amplía el alcance en el M3 como admin. Lo que puede
+    # hacer lo restringe el gateway (matriz RBAC de US-D8 del M4).
+    publish_id = _programar(anon_client, ana).json()["publishId"]
+    viewer = _auth(make_token(sub="user-viewer", role="viewer", kind="user"))
+    assert _estado(anon_client, viewer, publish_id).status_code == 404
+    listado = anon_client.get("/api/publish", headers=viewer)
+    assert listado.status_code == 200
+    assert listado.json()["items"] == []
+
+
 def test_token_de_usuario_sin_kind_sigue_limitado(anon_client, ana):
     # Tokens emitidos antes del claim kind (role user, sin kind): siguen
     # viendo solo lo suyo mientras no vencen.
