@@ -108,12 +108,13 @@ def test_dos_cuentas_pueden_compartir_nombre(anon_client):
     assert _registrar(anon_client, email="otra@example.com").status_code == 201
 
 
-def test_registro_ignora_el_rol_que_manda_el_cliente(anon_client):
-    r = _registrar(anon_client, role="admin")
+@pytest.mark.parametrize("rol", ["admin", "viewer"])
+def test_registro_ignora_el_rol_que_manda_el_cliente(anon_client, rol):
+    r = _registrar(anon_client, role=rol)
     assert r.status_code == 201
     assert r.json()["data"]["role"] == "user"
-    token = _login(anon_client).json()["access_token"]
-    assert _claims(token)["role"] == "user"
+    claims = _claims(_login(anon_client).json()["access_token"])
+    assert (claims["kind"], claims["role"]) == ("user", "user")
 
 
 def test_correo_duplicado_devuelve_409(anon_client):
@@ -345,6 +346,50 @@ def test_refresh_de_cuenta_desactivada(anon_client, session):
     session.commit()
 
     _assert_unauthorized(_con_cookie(anon_client, "/api/auth/refresh", valor))
+
+
+# --- Cuenta viewer de DEV (issue #27) -----------------------------------
+# El rol se escribe en app_user.role, igual que admin: docs/cuenta-viewer-dev.md.
+
+
+def _asignar_rol(session, user_id, rol):
+    session.get(User, uuid.UUID(user_id)).role = rol
+    session.commit()
+
+
+def _identidad(r):
+    claims = _claims(r.json()["access_token"])
+    return claims["sub"], claims["kind"], claims["role"]
+
+
+def test_cuenta_viewer_login_y_refresh_con_el_mismo_sub(anon_client, session):
+    user_id = _registrar(anon_client).json()["data"]["id"]
+    _asignar_rol(session, user_id, "viewer")
+
+    login = _login(anon_client)
+    refresh = _con_cookie(anon_client, "/api/auth/refresh", _cookie(login).value)
+    # Un segundo refresh, con la cookie ya rotada, mantiene la identidad.
+    otro = _con_cookie(anon_client, "/api/auth/refresh", _cookie(refresh).value)
+
+    for r in (login, refresh, otro):
+        assert r.status_code == 200
+        assert _identidad(r) == (user_id, "user", "viewer")
+    token = otro.json()["access_token"]
+    me = anon_client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
+    assert me.json()["data"]["role"] == "viewer"
+
+
+def test_el_rol_asignado_llega_en_el_proximo_refresh(anon_client, session):
+    # Una sesión abierta antes del cambio no necesita volver a iniciar sesión:
+    # el refresh lee el rol de la cuenta, no del token anterior.
+    user_id = _registrar(anon_client).json()["data"]["id"]
+    login = _login(anon_client)
+    assert _identidad(login) == (user_id, "user", "user")
+
+    _asignar_rol(session, user_id, "viewer")
+    r = _con_cookie(anon_client, "/api/auth/refresh", _cookie(login).value)
+
+    assert _identidad(r) == (user_id, "user", "viewer")
 
 
 # --- CSRF ---------------------------------------------------------------

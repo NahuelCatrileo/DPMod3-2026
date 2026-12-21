@@ -178,7 +178,8 @@ class User(Base):
     display_name: Mapped[str] = mapped_column(String(80), nullable=False)
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     # Va en el claim `role` del JWT. El registro siempre crea "user"; otro
-    # rol (por ejemplo "admin") se asigna en la base.
+    # rol ("admin", o "viewer" para el gateway) se asigna en la base:
+    # docs/cuenta-viewer-dev.md.
     role: Mapped[str] = mapped_column(
         String(30), nullable=False, default="user", server_default="user"
     )

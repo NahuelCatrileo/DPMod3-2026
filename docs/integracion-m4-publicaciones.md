@@ -131,6 +131,11 @@ si trae `role: user`.
 `python scripts/generar_cliente.py --client-id module-4 --role publish-reader`
 y entrega el secreto al Equipo D por un canal privado.
 
+**Cuenta `viewer` para el E2E de US-D8.2:** el registro siempre crea
+`role=user`; el rol `viewer` se asigna en la base, sin API de administración.
+Procedimiento y verificación: [`cuenta-viewer-dev.md`](cuenta-viewer-dev.md)
+(issue #27).
+
 Cookies, CORS y lo que necesita el frontend:
 [`gateway-auth-usuarios.md`](gateway-auth-usuarios.md).
 
