@@ -61,6 +61,36 @@ Para comprobar servicio completo usa además una publicación simulada y su even
 en un entorno aislado. El transporte AMQP conecta al publicar, así que el
 healthcheck por sí solo no acredita que el broker acepte eventos.
 
+### Activación de RabbitMQ en la VPS (issue #29)
+
+En el despliegue de M4, configura `envsModulos/envmodulo3` en la VPS:
+
+```dotenv
+EVENT_TRANSPORT=amqp
+AMQP_URL=amqp://m3:CLAVE_AMQP_CODIFICADA@rabbitmq:5672/
+AMQP_EXCHANGE=pubtube.events
+```
+
+Usa la contraseña del usuario `m3` provisionado por el equipo de M4 y codifica
+sus caracteres reservados como parte de la URL. El usuario requiere permisos
+de configuración y escritura sobre `pubtube.events`. M2 prepara el exchange
+y las colas consumidoras. Comprueba que `module3-api` comparte la red
+`messaging-internal` con `rabbitmq`.
+
+Con la imagen de esta corrección publicada, valida el Compose y recrea M3
+desde el directorio del despliegue:
+
+```sh
+docker compose -f docker-compose.prod.yml config --quiet
+docker compose -f docker-compose.prod.yml up -d --no-deps --pull always --wait module3-api
+```
+
+Comprueba `eventTransport=amqp` en `GET /health` de M3. En una publicación
+de prueba acordada, verifica que M2 recibe el evento con `type` igual a su
+routing key y que M4 muestra la actividad o notifica al usuario cuyo ID
+coincide con `payload.ownerId`. Para cubrir los tres tipos, prueba una
+programación con éxito y otra con fallo definitivo en un entorno aislado.
+
 ## Migraciones y rollback
 
 El CMD ejecuta `alembic upgrade head` antes de Uvicorn y sale si Alembic falla.
@@ -89,15 +119,9 @@ coordinación entre instancias.
 
 ## Consumo desde M4
 
-En el [Compose productivo de M4](https://github.com/TilinInsano312/PubTube-Mod4/blob/4eeb044b6d481a97686c68e26962f87cdc0ae707/docker-compose.prod.yml#L212),
-`module3-api` construye desde Git (`#dev`) con `wud.watch: "false"`.
-Cuando M4 decida adoptar la imagen, debe retirar `build:` de ese servicio
-y usar `image: ghcr.io/nahuelcatrileo/dpmod3-2026:develop` o fijar el digest
-verificado. El host debe poder descargar desde GHCR. Conserva el comando que
-inyecta el Docker Secret, el healthcheck Python existente, las redes, la
-base persistente y el destino `MODULE3_URL=http://module3-api:8000`. Si se usa
-el broker del Compose, añade `module2-internal` a las redes de `module3-api`
-y configura `AMQP_URL` con el host `rabbitmq:5672`, el vhost y las credenciales
-asignadas. Coordina la recreación de una sola instancia y verifica las rutas
-después del cambio. El seguimiento automático de `develop` mediante WUD
-requiere una decisión de operación en M4.
+El [Compose de integración de M4](https://github.com/TilinInsano312/PubTube-Mod4/blob/feature/rabbitmq-events-integration/docker-compose.prod.yml)
+utiliza `ghcr.io/nahuelcatrileo/dpmod3-2026:develop` para `module3-api` y
+tiene `wud.watch: "false"`. El host necesita acceso a GHCR para descargar la
+imagen. Coordina la recreación de una sola instancia y verifica Gateway y
+RabbitMQ después del cambio. Para fijar una versión, usa el digest del
+índice verificado.

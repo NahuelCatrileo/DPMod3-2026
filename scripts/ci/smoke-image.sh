@@ -130,11 +130,11 @@ import pika
 with pika.BlockingConnection(pika.URLParameters(os.environ["AMQP_URL"])) as connection:
     channel = connection.channel()
     messages = channel.consume("smoke-events", auto_ack=True, inactivity_timeout=10)
-    for expected in ("publish.scheduled", "publish.completed"):
-        method, _, body = next(messages)
+    for expected in ("m3.publish.scheduled", "m3.publish.completed"):
+        method, properties, body = next(messages)
         assert method is not None, f"RabbitMQ did not receive {expected}"
         event = json.loads(body)
-        assert event["type"] == expected
+        assert event["type"] == properties.type == method.routing_key == expected
         assert event["payload"]["contentId"] == "smoke-content"
         assert event["payload"]["ownerId"] == "module-ci"
     assert event["payload"]["youtubeVideoId"] == sys.argv[1]

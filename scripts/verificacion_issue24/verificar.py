@@ -160,11 +160,11 @@ def main() -> int:
     pronto = (datetime.now(timezone.utc) + timedelta(seconds=4)).isoformat()
     lejos = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
     planes = [
-        (ana, "ok", pronto, False, ["publish.scheduled", "publish.completed"]),
-        (ana, "error", pronto, True, ["publish.scheduled", "publish.failed"]),
-        (ana, "lejos", lejos, False, ["publish.scheduled"]),
-        (beto, "ok", pronto, False, ["publish.scheduled", "publish.completed"]),
-        (beto, "error", pronto, True, ["publish.scheduled", "publish.failed"]),
+        (ana, "ok", pronto, False, ["m3.publish.scheduled", "m3.publish.completed"]),
+        (ana, "error", pronto, True, ["m3.publish.scheduled", "m3.publish.failed"]),
+        (ana, "lejos", lejos, False, ["m3.publish.scheduled"]),
+        (beto, "ok", pronto, False, ["m3.publish.scheduled", "m3.publish.completed"]),
+        (beto, "error", pronto, True, ["m3.publish.scheduled", "m3.publish.failed"]),
     ]
     for u, etiqueta, cuando, falla, tipos in planes:
         contenido = content_id(f"c-{u['nombre']}-{etiqueta}-{sufijo}", falla)
@@ -187,7 +187,7 @@ def main() -> int:
         "correlationId": fila_sin_dueno(
             engine, legado_ok, datetime.now(timezone.utc) + timedelta(seconds=2)
         ),
-        "tipos": ["publish.completed"],
+        "tipos": ["m3.publish.completed"],
     }
     legado_vencido = f"c-legado-vencido-{sufijo}"
     esperado[legado_vencido] = {
@@ -195,7 +195,7 @@ def main() -> int:
         "correlationId": fila_sin_dueno(
             engine, legado_vencido, datetime.now(timezone.utc) - timedelta(hours=2)
         ),
-        "tipos": ["publish.failed"],
+        "tipos": ["m3.publish.failed"],
     }
 
     total = sum(len(e["tipos"]) for e in esperado.values())
@@ -227,7 +227,7 @@ def main() -> int:
         if caso is None:
             check(False, f"evento inesperado: {etiqueta}")
             continue
-        check(rk == f"m3.{env['type']}", f"routing key de {etiqueta}", rk)
+        check(rk == env["type"], f"routing key de {etiqueta}", rk)
         check(
             env["correlationId"] == props.correlation_id == caso["correlationId"],
             f"correlationId vigente en {etiqueta}",

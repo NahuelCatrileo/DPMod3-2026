@@ -371,10 +371,12 @@ def test_rabbitmq_real_owner_id_de_los_tres_eventos(anon_client, ana, beto, sess
     assert len(recibidos) == 8
     for routing_key, props, envelope in recibidos:
         content_id = envelope["payload"]["contentId"]
-        assert routing_key == f"m3.{envelope['type']}"
+        assert routing_key == props.type == envelope["type"]
         assert envelope["correlationId"] == props.correlation_id == f"corr-{content_id}"
         dueno = _dueno_persistido(session, ids[content_id])
         assert dueno == ("user-ana" if "-ana-" in content_id else "user-beto")
         assert envelope["payload"]["ownerId"] == dueno, envelope
     tipos = sorted(e["type"] for _, _, e in recibidos)
-    assert tipos == ["publish.completed"] * 2 + ["publish.failed"] * 2 + ["publish.scheduled"] * 4
+    assert tipos == (
+        ["m3.publish.completed"] * 2 + ["m3.publish.failed"] * 2 + ["m3.publish.scheduled"] * 4
+    )

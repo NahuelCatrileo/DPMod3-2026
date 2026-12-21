@@ -138,12 +138,12 @@ def main() -> int:
         eventos.append((metodo.routing_key, props, json.loads(cuerpo)))
     tipos = sorted(e["type"] for _, _, e in eventos)
     check(
-        tipos == ["publish.completed"] * 2 + ["publish.scheduled"] * 4,
+        tipos == ["m3.publish.completed"] * 2 + ["m3.publish.scheduled"] * 4,
         "eventos recibidos de RabbitMQ",
         tipos,
     )
     for rk, props, env in eventos:
-        check(rk == f"m3.{env['type']}", f"routing key de {env['type']}", rk)
+        check(rk == env["type"], f"routing key de {env['type']}", rk)
         check(props.message_id == env["id"], "message_id AMQP == envelope.id")
 
     # 6.3 Cada evento resuelve a una publicación con el dueño correcto.
@@ -206,7 +206,7 @@ def main() -> int:
 
     # 6.6 Reenvío: el mismo envelope vuelve a llegar con el mismo id; el
     # consumidor lo descarta y la versión en M3 no cambia.
-    rk, _, original = next(e for e in eventos if e[2]["type"] == "publish.completed")
+    rk, _, original = next(e for e in eventos if e[2]["type"] == "m3.publish.completed")
     canal.basic_publish(
         exchange=EXCHANGE,
         routing_key=rk,

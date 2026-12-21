@@ -4,6 +4,9 @@ Versión 3 · Sprint 3 · Última actualización: 2026-12-17
 
 Fuente: Doc 1 §6.1 y §6.3 · Doc 3 §3.
 
+Desde la issue #29, el `type` de los mensajes AMQP coincide con la routing key
+(`m3.publish.*`) para que M2 pueda procesarlos.
+
 Cambios de la versión 3 (issue #24, pedido del Módulo 4):
 
 - Los tres payloads llevan **`ownerId`**: el dueño persistido de la
@@ -27,7 +30,7 @@ Cambios de la versión 2 (issue de integración de eventos):
 ```json
 {
   "id": "uuid-v4",
-  "type": "publish.scheduled",
+  "type": "m3.publish.scheduled",
   "version": 1,
   "timestamp": "2026-10-22T20:00:00Z",
   "correlationId": "uuid",
@@ -42,11 +45,13 @@ Cambios de la versión 2 (issue de integración de eventos):
 
 ### `type` vs. routing key
 
-Son dos cosas distintas y las dos importan:
+En RabbitMQ, el cuerpo JSON, la propiedad AMQP `type` y la routing key llevan
+el mismo identificador. El transporte de log conserva el nombre lógico
+(`publish.scheduled`, `publish.completed`, `publish.failed`).
 
 | Campo | Dónde viaja | Valor | Para qué |
 |---|---|---|---|
-| `type` | Cuerpo (JSON) | `publish.scheduled` | Nombre lógico del catálogo (Doc 1 §6.1). Es lo que M2 guarda como tipo de evento. |
+| `type` | Cuerpo (JSON) | `m3.publish.scheduled` | Identificador que consume M2. |
 | routing key | Propiedad AMQP | `m3.publish.scheduled` | Enrutamiento en el exchange. Es con lo que bindean las colas de M2 y M4. |
 
 El mapeo vive en un solo lugar: `app/infra/events/routing.py`
@@ -63,9 +68,9 @@ tocar el broker, para no publicar un mensaje que no rutea a ninguna cola.
 
 | `type` | Routing key | Cuándo | Payload |
 |---|---|---|---|
-| `publish.scheduled` | `m3.publish.scheduled` | Al aceptar `POST /api/publish/schedule` | `contentId`, `scheduleAt`, `timezone`, `ownerId` |
-| `publish.completed` | `m3.publish.completed` | Publicación exitosa | `contentId`, `youtubeVideoId`, `publishedAt`, `ownerId` |
-| `publish.failed` | `m3.publish.failed` | Fallo definitivo del intento: error no reintentable o intentos agotados (una publicación `failed` puede reintentarse manualmente, US-C7) | `contentId`, `errorCode`, `attempt`, `reason`, `ownerId` |
+| `m3.publish.scheduled` | `m3.publish.scheduled` | Al aceptar `POST /api/publish/schedule` | `contentId`, `scheduleAt`, `timezone`, `ownerId` |
+| `m3.publish.completed` | `m3.publish.completed` | Publicación exitosa | `contentId`, `youtubeVideoId`, `publishedAt`, `ownerId` |
+| `m3.publish.failed` | `m3.publish.failed` | Fallo definitivo del intento: error no reintentable o intentos agotados (una publicación `failed` puede reintentarse manualmente, US-C7) | `contentId`, `errorCode`, `attempt`, `reason`, `ownerId` |
 
 Ejemplos de payload:
 
@@ -75,7 +80,7 @@ Ejemplos de payload:
 { "contentId": "c-001", "errorCode": "QUOTA_EXCEEDED", "attempt": 3, "reason": "...", "ownerId": "3d2a…" }
 ```
 
-Envelopes completos leídos de RabbitMQ, anonimizados:
+Evidencia histórica de la issue #24, con los tipos anteriores a la issue #29:
 [`evidencia-owner-id.json`](evidencia-owner-id.json).
 
 ### `ownerId`: dueño de la publicación

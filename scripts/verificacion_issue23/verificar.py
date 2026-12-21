@@ -417,9 +417,9 @@ def paso_cambio_entre_paginas_y_eventos(beto, m4, canal, cola, engine, sufijo, e
         proyeccion.sincronizar(m4)  # desde el último corte, nada más
         filas = proyeccion.buscar(evento["payload"]["contentId"], evento["correlationId"])
         esperado = {
-            "publish.scheduled": {"pending", "publishing", "published", "failed"},
-            "publish.completed": {"published"},
-            "publish.failed": {"failed"},
+            "m3.publish.scheduled": {"pending", "publishing", "published", "failed"},
+            "m3.publish.completed": {"published"},
+            "m3.publish.failed": {"failed"},
         }[evento["type"]]
         if (
             len(filas) == 1
@@ -429,7 +429,11 @@ def paso_cambio_entre_paginas_y_eventos(beto, m4, canal, cola, engine, sufijo, e
             resueltos += 1
         else:
             check(False, f"evento {evento['type']} reflejado tras sincronizar", filas)
-        if evento["type"] == "publish.completed" and filas and filas[0]["publishId"] in {x, y}:
+        if (
+            evento["type"] == "m3.publish.completed"
+            and filas
+            and filas[0]["publishId"] in finales_esperados
+        ):
             vistos_finales.add(filas[0]["publishId"])
     check(vistos_finales == finales_esperados, "llegaron publish.completed de X e Y")
     check(

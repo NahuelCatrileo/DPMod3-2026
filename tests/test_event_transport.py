@@ -261,7 +261,7 @@ def test_mensaje_persistente_con_las_propiedades_del_contrato(broker):
     assert props["content_encoding"] == "utf-8"
     assert props["message_id"] == envelope["id"]
     assert props["correlation_id"] == envelope["correlationId"]
-    assert props["type"] == "publish.completed"
+    assert props["type"] == "m3.publish.completed"
     assert props["app_id"] == envelope["source"]
     assert isinstance(props["timestamp"], int)
 
@@ -273,7 +273,8 @@ def test_el_cuerpo_es_el_envelope_completo(broker):
     publicador.publish(envelope)
 
     cuerpo = json.loads(broker.channel.published[0]["body"].decode("utf-8"))
-    assert cuerpo == envelope
+    assert cuerpo == {**envelope, "type": "m3.publish.scheduled"}
+    assert envelope["type"] == "publish.scheduled"
     # El envelope conserva los cuatro campos que pide el contrato.
     for campo in ("correlationId", "causationId", "source", "version"):
         assert cuerpo[campo] == envelope[campo]
@@ -359,7 +360,9 @@ def test_un_reenvio_conserva_el_id_para_deduplicar(broker):
 
     reenviado = broker.publicadas()[0]
     assert reenviado["properties"].kwargs["message_id"] == envelope["id"]
-    assert json.loads(reenviado["body"].decode("utf-8")) == envelope
+    assert json.loads(reenviado["body"].decode("utf-8")) == {
+        **envelope, "type": "m3.publish.scheduled",
+    }
 
 
 def test_el_buffer_es_acotado(broker):
@@ -508,7 +511,8 @@ def test_publica_en_rabbitmq_real_con_routing_keys_del_contrato():
             assert routing_key == routing_key_for(envelope["type"])
             assert props.delivery_mode == 2
             assert props.correlation_id == envelope["correlationId"]
-            assert cuerpo == envelope
+            assert cuerpo == {**envelope, "type": routing_key}
+            assert props.type == routing_key
     finally:
         canal.close()
         conexion.close()

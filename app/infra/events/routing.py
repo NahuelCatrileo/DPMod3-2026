@@ -1,9 +1,8 @@
 """Routing keys de los eventos del Módulo 3.
 
-El envelope (`id`, `type`, `version`, `timestamp`, `correlationId`,
-`causationId`, `source`, `payload`) no cambia: el `type` sigue siendo el nombre
-lógico del catálogo (Doc 1 §6.1 / Doc 3 §3.3). Lo que agrega el prefijo es la
-**routing key** con la que el mensaje viaja por RabbitMQ.
+Los servicios usan el nombre lógico del catálogo (Doc 1 §6.1 / Doc 3 §3.3).
+Al publicar en RabbitMQ, la routing key se usa también como `type` del
+mensaje, según el contrato de M2.
 
 Por qué: la topología vigente del Módulo 2 bindea con el prefijo del módulo
 (`m3.publish.*`). Si M3 publicara `publish.scheduled` a secas, el exchange
