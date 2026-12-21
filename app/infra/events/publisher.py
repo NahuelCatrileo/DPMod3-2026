@@ -21,6 +21,9 @@ Garantías del camino AMQP:
   y se registra; no se da por publicado.
 - **Reconexión** ante caída del broker: se descarta el canal roto, se reconecta
   y se reintenta con backoff acotado.
+- **Revisión antes de reusar** la conexión: si estuvo ociosa más que el
+  heartbeat se abre otra, y si no se atienden los latidos pendientes. Así un
+  cierre por inactividad no cuesta un intento fallido (issue #31).
 - Si tras los reintentos sigue sin poder publicarse, el envelope queda en un
   buffer en memoria acotado y se registra un ERROR con el evento completo (id,
   tipo, correlationId y payload), así no hay pérdida silenciosa y el evento se
@@ -110,6 +113,8 @@ class AmqpEventPublisher(EventPublisher):
         self._pending: deque[dict[str, Any]] = deque(maxlen=max(1, pending_max))
         self._connection = None
         self._channel = None
+        # Último uso de la conexión (time.monotonic): conectar o publicar.
+        self._ultimo_uso = 0.0
         # pika.BlockingConnection no es thread-safe y publican el scheduler
         # (hilo de APScheduler) y la API (hilo de FastAPI).
         self._lock = threading.RLock()
@@ -120,7 +125,8 @@ class AmqpEventPublisher(EventPublisher):
         import pika
 
         if self._channel is not None and not self._channel.is_closed:
-            return self._channel
+            if self._conexion_reutilizable():
+                return self._channel
 
         self._reset_connection()
         parametros = pika.URLParameters(self._amqp_url)
@@ -134,12 +140,40 @@ class AmqpEventPublisher(EventPublisher):
         # (NackError) o si el mensaje no rutea a ninguna cola (UnroutableError,
         # con mandatory=True).
         self._channel.confirm_delivery()
+        self._ultimo_uso = time.monotonic()
         logger.info(
             "amqp_conectado exchange=%s url=%s",
             self._exchange,
             _url_sin_credenciales(self._amqp_url),
         )
         return self._channel
+
+    def _conexion_reutilizable(self) -> bool:
+        """Revisa la conexión abierta antes de publicar por ella (issue #31).
+
+        `BlockingConnection` solo atiende el heartbeat mientras alguien la usa.
+        M3 publica pocas veces (al programar y al terminar cada publicación),
+        así que entre dos eventos la conexión queda ociosa, el broker deja de
+        recibir latidos y la cierra. Sin esta revisión, el siguiente
+        `basic_publish` fallaba con `StreamLostError` (`ConnectionResetError
+        104`) y salía recién en el reintento 2/3.
+
+        - Ociosa por más de AMQP_HEARTBEAT_SECONDS: se reconecta antes de
+          publicar. Es una conexión nueva por evento en el peor caso.
+        - Si no, `process_data_events(0)` atiende los latidos y frames
+          pendientes sin esperar, y detecta un cierre del broker sin gastar un
+          intento de publicación.
+        """
+        ociosa = time.monotonic() - self._ultimo_uso
+        if self._heartbeat_seconds > 0 and ociosa >= self._heartbeat_seconds:
+            logger.info("amqp_reconexion_preventiva ociosa_s=%.0f", ociosa)
+            return False
+        try:
+            self._connection.process_data_events(time_limit=0)
+        except Exception as exc:  # noqa: BLE001 - StreamLostError, cierre del broker...
+            logger.info("amqp_conexion_cerrada_detectada motivo=%s", type(exc).__name__)
+            return False
+        return self._channel is not None and not self._channel.is_closed
 
     def _reset_connection(self) -> None:
         for objeto in (self._channel, self._connection):
@@ -193,6 +227,7 @@ class AmqpEventPublisher(EventPublisher):
                     ),
                     mandatory=True,
                 )
+                self._ultimo_uso = time.monotonic()
                 logger.info(
                     "evento_publicado(amqp) exchange=%s routing_key=%s "
                     "message_id=%s correlationId=%s",
