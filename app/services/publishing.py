@@ -123,7 +123,13 @@ def execute_publication(publish_id: str) -> None:
 
         publisher = get_publisher()
         try:
-            result = publisher.publish_video(content_id)
+            # El job corre sin token: el dueño es el que quedó al programar, y
+            # el publicador real lo necesita para pedir el video al M1.
+            result = publisher.publish_video(
+                content_id,
+                owner_id=publication.owner_id,
+                correlation_id=correlation_id,
+            )
         except Exception as exc:  # falla no prevista del publicador
             logger.exception("job_publicacion_excepcion publish_id=%s", publish_id)
             _handle_failure(

@@ -167,7 +167,7 @@ def test_excepcion_del_publicador_es_transitorio(session, events, monkeypatch):
     _capturar_jobs({}, monkeypatch)
 
     class PublicadorRoto:
-        def publish_video(self, content_id):
+        def publish_video(self, content_id, **_):
             raise RuntimeError("se cayó el publicador")
 
     set_publisher(PublicadorRoto())

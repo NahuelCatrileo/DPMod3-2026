@@ -352,7 +352,7 @@ def _publicador_con_http_mock(tmp_path, respuestas):
     service = _servicio_con_http_mock(respuestas)
     contenido = _contenido(tmp_path)
     return YouTubePublisher(
-        content_provider=lambda content_id: contenido,
+        content_provider=lambda content_id, **_: contenido,
         credentials_provider=lambda: object(),
         service_factory=lambda credenciales: service,
     )

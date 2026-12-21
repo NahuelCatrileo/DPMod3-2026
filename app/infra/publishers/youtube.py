@@ -9,17 +9,16 @@ lo pone en `publish.completed` (campo `youtubeVideoId` del catálogo).
 Igual que el mock, este publicador NO emite eventos: el camino de eventos es
 uno solo y vive en `services/publishing.py` (ver publishers/base.py).
 
-US-C3.4: los metadatos salen del Módulo 1 con
-`GET /api/content/{contentId}/metadata` (ver `app/infra/module1.py`). El
-archivo del video sigue siendo provisional: M1 todavía no expone una descarga
-ni una URL prefirmada, así que `content_from_m1` busca
-`<YOUTUBE_VIDEO_DIR>/<contentId>.<ext>` y falla con `CONTENT_NOT_FOUND` si no
-está. Cuando M1 entregue el video, solo se reemplaza la búsqueda local; el
-mapeo de metadatos y la subida no cambian.
+US-C3.4 e issue #31: los metadatos y el archivo salen del Módulo 1 (ver
+`app/infra/module1.py`). `content_from_m1` pide
+`GET /api/content/{contentId}/metadata` y `GET .../download-url` con un token
+corto del dueño de la publicación (ADR-0015), descarga la URL prefirmada de
+Garage a un archivo temporal y lo marca para borrarlo después de subir, haya
+salido bien o mal. Con `YOUTUBE_VIDEO_SOURCE=local` el archivo se busca en
+`<YOUTUBE_VIDEO_DIR>/<contentId>.<ext>`, para desarrollo sin Garage.
 
 La costura es el primer argumento del constructor: se puede inyectar un
-`content_provider` que devuelva el mismo `VideoContent` (lo hacen los tests y
-lo hará la integración cuando cambie el origen del archivo).
+`content_provider` que devuelva el mismo `VideoContent` (lo hacen los tests).
 
 US-C3.6: la YouTube Data API rechaza con HTTP + un `reason` propio, no con
 nuestros códigos. `map_http_error()` traduce esa respuesta a un `ErrorCode` de
@@ -33,6 +32,10 @@ from __future__ import annotations
 import json
 import logging
 import mimetypes
+import os
+import shutil
+import tempfile
+import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -44,10 +47,11 @@ from googleapiclient.http import MediaFileUpload
 
 from app.config import get_settings
 from app.domain.errors import DomainError, ErrorCode
-from app.infra.module1 import get_content_metadata
+from app.infra.module1 import download_video, get_content_metadata, get_download_url
 from app.infra.publishers.base import Publisher, PublishResult
 from app.oauth.credentials import get_credentials
 from app.oauth.youtube_client import create_youtube_service
+from app.services.tokens import sign_delegated_owner_token
 
 logger = logging.getLogger(__name__)
 
@@ -133,39 +137,151 @@ class VideoContent:
     privacy_status: str = _DEFAULT_PRIVACY_STATUS
     # Si es None se deduce de la extensión del archivo.
     mime_type: str | None = None
+    # True si el archivo es una descarga temporal: el publicador lo borra al
+    # terminar, haya subido o no.
+    delete_after_upload: bool = False
 
 
 class ContentProvider(Protocol):
-    """Obtiene el contenido a publicar: metadatos reales + archivo local."""
+    """Obtiene el contenido a publicar: metadatos reales + archivo local.
 
-    def __call__(self, content_id: str) -> VideoContent: ...
-
-
-def content_from_m1(content_id: str) -> VideoContent:
-    """Obtiene los metadatos del M1 y el archivo local provisional.
-
-    La parte de metadatos de US-C3.4 ya es real: se consulta
-    `GET /api/content/{contentId}/metadata`. El archivo sigue pendiente porque
-    el contrato del M1 todavía no expone descarga ni URL prefirmada; se busca
-    en `YOUTUBE_VIDEO_DIR` con el mismo nombre que usaba C3.5.
+    `owner_id` es el `sub` de quien programó la publicación y `correlation_id`
+    el de la publicación; el proveedor del M1 los usa para pedir el contenido
+    como el dueño y seguir la traza.
     """
-    metadata = get_content_metadata(content_id)
+
+    def __call__(
+        self,
+        content_id: str,
+        *,
+        owner_id: str | None = None,
+        correlation_id: str | None = None,
+    ) -> VideoContent: ...
+
+
+def content_from_m1(
+    content_id: str,
+    *,
+    owner_id: str | None = None,
+    correlation_id: str | None = None,
+) -> VideoContent:
+    """Obtiene los metadatos y el archivo del video desde el M1 (issue #31).
+
+    1. Firma un token corto a nombre del dueño (ADR-0015): el M1 solo entrega
+       contenido a una cuenta de usuario.
+    2. `GET /api/content/{contentId}/metadata` con ese token.
+    3. Con YOUTUBE_VIDEO_SOURCE=m1, `GET .../download-url` y descarga a un
+       archivo temporal que el publicador borra después de subir. Con
+       `local`, busca el archivo en YOUTUBE_VIDEO_DIR.
+    """
+    _validar_content_id(content_id)
+    token = _token_del_dueno(content_id, owner_id)
+    metadata = get_content_metadata(
+        content_id, bearer_token=token, correlation_id=correlation_id
+    )
+
+    if get_settings().YOUTUBE_VIDEO_SOURCE == "local":
+        file_path, mime_type, temporal = _local_video_path(content_id), None, False
+    else:
+        file_path, mime_type = _descargar_desde_m1(content_id, token, correlation_id)
+        temporal = True
+
     return VideoContent(
         title=metadata.title,
-        file_path=_local_video_path(content_id),
+        file_path=file_path,
         description=metadata.description,
         tags=metadata.tags,
         privacy_status=metadata.visibility,
+        mime_type=mime_type,
+        delete_after_upload=temporal,
     )
 
 
-def content_from_local_file(content_id: str) -> VideoContent:
+def content_from_local_file(
+    content_id: str,
+    *,
+    owner_id: str | None = None,
+    correlation_id: str | None = None,
+) -> VideoContent:
     """Proveedor de desarrollo sin M1: título = contentId y archivo local.
 
     Se conserva para pruebas y para trabajar sin el Módulo 1 levantado. El
     publicador real usa `content_from_m1`; este provider no consulta la red.
     """
     return VideoContent(title=content_id, file_path=_local_video_path(content_id))
+
+
+def _token_del_dueno(content_id: str, owner_id: str | None) -> str:
+    """Token delegado del dueño; UNAUTHORIZED (definitivo) si no es un usuario.
+
+    Las cuentas de usuario tienen id UUID (ADR-0009). Una publicación sin
+    dueño (anterior a la 0003) o programada con un token de servicio (su `sub`
+    es el client_id) no tiene a nombre de quién pedirle el contenido al M1.
+    """
+    try:
+        uuid.UUID(str(owner_id))
+    except ValueError:
+        raise DomainError(
+            ErrorCode.UNAUTHORIZED,
+            f"La publicación de {content_id} no tiene un usuario dueño "
+            f"(ownerId={owner_id!r}): el Módulo 1 solo entrega el video a la cuenta "
+            "de usuario que lo subió. Prográmela con el token de esa cuenta.",
+        ) from None
+    return sign_delegated_owner_token(str(owner_id))
+
+
+def _descargar_desde_m1(
+    content_id: str, token: str, correlation_id: str | None
+) -> tuple[Path, str]:
+    """Descarga el video a un archivo temporal. Devuelve (ruta, content type).
+
+    Si la descarga falla, el archivo se borra aquí mismo; si sale bien, lo
+    borra el publicador después de subirlo.
+    """
+    descarga = get_download_url(
+        content_id, bearer_token=token, correlation_id=correlation_id
+    )
+    directorio = get_settings().YOUTUBE_DOWNLOAD_DIR or None
+    _verificar_espacio(directorio, descarga.size_bytes, content_id)
+
+    extension = mimetypes.guess_extension(descarga.content_type) or ".bin"
+    # mkstemp crea el archivo con permisos 0600: el video puede ser privado.
+    descriptor, nombre = tempfile.mkstemp(
+        prefix=f"m3-{content_id}-", suffix=extension, dir=directorio
+    )
+    os.close(descriptor)
+    ruta = Path(nombre)
+    try:
+        download_video(descarga.url, ruta, expected_size=descarga.size_bytes)
+    except BaseException:
+        ruta.unlink(missing_ok=True)
+        raise
+    logger.info(
+        "youtube_video_descargado content_id=%s bytes=%s correlationId=%s",
+        content_id,
+        descarga.size_bytes,
+        correlation_id,
+    )
+    return ruta, descarga.content_type
+
+
+def _verificar_espacio(directorio: str | None, size_bytes: int, content_id: str) -> None:
+    """Falla antes de descargar si el video no cabe en el disco temporal."""
+    destino = directorio or tempfile.gettempdir()
+    try:
+        libre = shutil.disk_usage(destino).free
+    except OSError as exc:
+        raise DomainError(
+            ErrorCode.PUBLISH_FAILED,
+            f"No se puede usar la carpeta temporal {destino} para el video de "
+            f"{content_id}: {exc}. Revise YOUTUBE_DOWNLOAD_DIR.",
+        ) from exc
+    if libre < size_bytes:
+        raise DomainError(
+            ErrorCode.PUBLISH_FAILED,
+            f"No hay espacio en {destino} para el video de {content_id}: hacen "
+            f"falta {size_bytes} bytes y quedan {libre}.",
+        )
 
 
 def _local_video_path(content_id: str) -> Path:
@@ -178,10 +294,10 @@ def _local_video_path(content_id: str) -> Path:
 
     raise DomainError(
         ErrorCode.CONTENT_NOT_FOUND,
-        f"Se obtuvieron los metadatos de {content_id}, pero no se encontró el "
-        f"video en {base} (se esperaba {content_id}.mp4, .mov, .mkv, .webm, "
-        ".avi o .m4v). El M1 todavía no entrega el archivo: es el pendiente de "
-        "US-C3.4 documentado en docs/contratos/rest.md.",
+        f"No se encontró el video de {content_id} en {base} (se esperaba "
+        f"{content_id}.mp4, .mov, .mkv, .webm, .avi o .m4v). Con "
+        "YOUTUBE_VIDEO_SOURCE=local el archivo se copia a mano; en el entorno "
+        "integrado use YOUTUBE_VIDEO_SOURCE=m1.",
     )
 
 
@@ -213,11 +329,21 @@ class YouTubePublisher(Publisher):
         self._service_factory = service_factory or create_youtube_service
         self._chunk_size_bytes = chunk_size_bytes
 
-    def publish_video(self, content_id: str) -> PublishResult:
-        logger.info("youtube_publish_inicio content_id=%s", content_id)
+    def publish_video(
+        self,
+        content_id: str,
+        *,
+        owner_id: str | None = None,
+        correlation_id: str | None = None,
+    ) -> PublishResult:
+        logger.info(
+            "youtube_publish_inicio content_id=%s correlationId=%s", content_id, correlation_id
+        )
 
         try:
-            contenido = self._content_provider(content_id)
+            contenido = self._content_provider(
+                content_id, owner_id=owner_id, correlation_id=correlation_id
+            )
         except DomainError as exc:
             logger.warning(
                 "youtube_publish_contenido_invalido content_id=%s error_code=%s motivo=%s",
@@ -227,6 +353,13 @@ class YouTubePublisher(Publisher):
             )
             return PublishResult.failure(exc.code, exc.message)
 
+        try:
+            return self._subir_contenido(contenido, content_id)
+        finally:
+            if contenido.delete_after_upload:
+                _borrar_temporal(contenido.file_path, content_id)
+
+    def _subir_contenido(self, contenido: VideoContent, content_id: str) -> PublishResult:
         if not contenido.file_path.is_file():
             logger.warning(
                 "youtube_publish_archivo_inexistente content_id=%s path=%s",
@@ -238,18 +371,20 @@ class YouTubePublisher(Publisher):
                 f"No existe el archivo del video: {contenido.file_path}",
             )
 
+        media: MediaFileUpload | None = None
         try:
             credenciales = self._credentials_provider()
             servicio = self._service_factory(credenciales)
+            media = MediaFileUpload(
+                str(contenido.file_path),
+                mimetype=self._mimetype(contenido),
+                chunksize=self._chunk_size_bytes,
+                resumable=True,
+            )
             peticion = servicio.videos().insert(
                 part="snippet,status",
                 body=self._video_body(contenido),
-                media_body=MediaFileUpload(
-                    str(contenido.file_path),
-                    mimetype=self._mimetype(contenido),
-                    chunksize=self._chunk_size_bytes,
-                    resumable=True,
-                ),
+                media_body=media,
             )
             respuesta = self._subir(peticion, content_id)
         except DomainError as exc:
@@ -284,6 +419,11 @@ class YouTubePublisher(Publisher):
             return PublishResult.failure(
                 ErrorCode.PUBLISH_FAILED, f"No se pudo completar la subida a YouTube: {exc}"
             )
+        finally:
+            # MediaFileUpload deja el archivo abierto hasta que lo recolecta el
+            # GC; se cierra aquí para poder borrar el temporal enseguida.
+            if media is not None:
+                _cerrar_media(media)
 
         video_id = respuesta.get("id") if isinstance(respuesta, dict) else None
         if not video_id:
@@ -325,6 +465,28 @@ class YouTubePublisher(Publisher):
                     int(progreso.progress() * 100),
                 )
         return respuesta
+
+
+def _cerrar_media(media: MediaFileUpload) -> None:
+    try:
+        media.stream().close()
+    except Exception:  # noqa: BLE001 - cerrar nunca debe cambiar el resultado
+        logger.debug("youtube_media_error_al_cerrar", exc_info=True)
+
+
+def _borrar_temporal(ruta: Path, content_id: str) -> None:
+    """Borra la descarga temporal. Un fallo aquí no cambia el resultado."""
+    try:
+        ruta.unlink(missing_ok=True)
+    except OSError as exc:
+        logger.warning(
+            "youtube_temporal_no_borrado content_id=%s path=%s motivo=%s",
+            content_id,
+            ruta,
+            exc,
+        )
+    else:
+        logger.info("youtube_temporal_borrado content_id=%s", content_id)
 
 
 def _http_failure(exc: HttpError, content_id: str) -> PublishResult:

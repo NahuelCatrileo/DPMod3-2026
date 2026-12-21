@@ -56,7 +56,13 @@ class MockPublisher(Publisher):
         # PUBLISH_FAILED (transitorio) y OAUTH_ERROR (definitivo).
         self.error_code = settings.MOCK_FAILURE_CODE if error_code is None else error_code
 
-    def publish_video(self, content_id: str) -> PublishResult:
+    def publish_video(
+        self,
+        content_id: str,
+        *,
+        owner_id: str | None = None,
+        correlation_id: str | None = None,
+    ) -> PublishResult:
         logger.info("mock_publish_inicio content_id=%s", content_id)
 
         if self.latency_seconds > 0:

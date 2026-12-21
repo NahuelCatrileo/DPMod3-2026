@@ -169,10 +169,22 @@ class Settings(BaseSettings):
     MODULE1_TIMEOUT_SECONDS: float = Field(default=5.0, gt=0)
 
     # --- US-C3.5: subida real a YouTube ------------------------------------
-    # Carpeta con los videos a subir, nombrados <contentId>.<ext>. Sigue siendo
-    # provisional: el endpoint de metadatos del M1 (US-C3.4) ya se consume,
-    # pero M1 todavía no entrega los bytes ni una URL de descarga del video.
+    # De dónde sale el archivo del video (issue #31):
+    #   m1    -> GET /api/content/{contentId}/download-url del M1 y descarga de
+    #            la URL prefirmada de Garage a un archivo temporal, que se borra
+    #            después de subir. Es lo que usa el entorno integrado.
+    #   local -> <YOUTUBE_VIDEO_DIR>/<contentId>.<ext>, para desarrollo sin
+    #            Garage. Los metadatos salen del M1 en los dos modos.
+    YOUTUBE_VIDEO_SOURCE: Literal["m1", "local"] = "m1"
+    # Carpeta de los videos con YOUTUBE_VIDEO_SOURCE=local.
     YOUTUBE_VIDEO_DIR: str = "videos"
+    # Carpeta de los archivos temporales con YOUTUBE_VIDEO_SOURCE=m1. Vacía =
+    # la carpeta temporal del sistema (/tmp en el contenedor). Tiene que tener
+    # espacio para el video más grande (M1 acepta hasta 2 GB) y poder escribirla
+    # el usuario app.
+    YOUTUBE_DOWNLOAD_DIR: str | None = None
+    # Timeout de cada lectura de la descarga (no del total), en segundos.
+    YOUTUBE_DOWNLOAD_TIMEOUT_SECONDS: float = Field(default=60.0, gt=0)
 
     # --- Autenticación de la API con JWT (ADR-0005) ------------------------
     # Los tokens los emite este módulo (ADR-0007) y los verifican el API
