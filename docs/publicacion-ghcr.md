@@ -91,6 +91,44 @@ routing key y que M4 muestra la actividad o notifica al usuario cuyo ID
 coincide con `payload.ownerId`. Para cubrir los tres tipos, prueba una
 programación con éxito y otra con fallo definitivo en un entorno aislado.
 
+### Activación de `PUBLISHER_MODE=youtube` en la VPS (issue #31)
+
+Requisitos que ya están en la VPS según M4 y M1:
+
+- OAuth conectado: `GET /oauth2/status` de M3 responde `configured: true,
+  connected: true` con el scope `youtube.upload`.
+- El M1 corre con `M3_AUTH_BASE_URL=http://module3-api:8000` y publica
+  `GET /api/content/{contentId}/download-url` (M1 `develop`, PR #46).
+- `garage` está conectado a la red compartida (`pubtube-broker` en el
+  compose del M1), porque la URL prefirmada apunta a `http://garage:3900`.
+
+Agrega en `envsModulos/envmodulo3`:
+
+```dotenv
+PUBLISHER_MODE=youtube
+MODULE1_BASE_URL=http://module1-api:8000
+YOUTUBE_VIDEO_SOURCE=m1
+# Vacío = /tmp del contenedor. Si /tmp es chico, monta un volumen y apúntalo aquí.
+YOUTUBE_DOWNLOAD_DIR=
+YOUTUBE_DOWNLOAD_TIMEOUT_SECONDS=60
+```
+
+No hacen falta credenciales de Garage en M3: la URL prefirmada ya autoriza la
+lectura. Antes de recrear, comprueba que M3 resuelve los dos nombres:
+
+```sh
+docker compose -f docker-compose.prod.yml exec module3-api \
+  python -c "import socket; print(socket.gethostbyname('module1-api'), socket.gethostbyname('garage'))"
+```
+
+Prueba con un video corto: súbelo desde la UI con una cuenta de usuario,
+márcalo como listo y programa la publicación con esa misma cuenta (una
+publicación programada con un token de servicio falla con `UNAUTHORIZED`,
+ver ADR-0015). En los logs de M3 deben aparecer, en orden,
+`m1_video_descargado`, `youtube_upload_progreso`, `youtube_publish_ok`,
+`youtube_temporal_borrado` y `evento_publicado(amqp) ... m3.publish.completed`.
+Para volver atrás basta `PUBLISHER_MODE=mock` y recrear el contenedor.
+
 ## Migraciones y rollback
 
 El CMD ejecuta `alembic upgrade head` antes de Uvicorn y sale si Alembic falla.

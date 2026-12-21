@@ -129,19 +129,36 @@ directo al módulo.
 Cabecera opcional `X-Correlation-Id`: si viene, se propaga a la publicación y
 a todos sus eventos. Si no, generamos uno.
 
-## Integración saliente con Módulo 1 (US-C3.4)
+## Integración saliente con Módulo 1 (US-C3.4, issue #31)
 
-M3 no comparte base de datos con M1. Para publicar consulta los metadatos
-versionados al endpoint REST del M1, usando la **URL interna** (no el Gateway):
+M3 no comparte base de datos ni almacenamiento con M1. Para publicar le pide
+al M1 los metadatos versionados y una URL de descarga del video, usando la
+**URL interna** (no el Gateway). Las dos rutas exigen un Bearer de usuario:
 
 ```http
 GET {MODULE1_BASE_URL}/api/content/{contentId}/metadata
+GET {MODULE1_BASE_URL}/api/content/{contentId}/download-url
 Accept: application/json
-X-Correlation-Id: <uuid generado por M3>
+Authorization: Bearer <token delegado del dueño>
+X-Correlation-Id: <correlationId de la publicación>
 ```
 
 `MODULE1_BASE_URL` se configura en `.env` (por defecto
 `http://module1-api:8000`) y `MODULE1_TIMEOUT_SECONDS` define el timeout.
+
+### Identidad: token delegado del dueño (ADR-0015)
+
+El M1 no valida el JWT: lo reenvía a `GET /api/auth/me` de M3
+(`M3_AUTH_BASE_URL` en el M1) y usa `data.id` como dueño. Solo entrega el
+contenido de ese dueño, o el `public`/`unlisted`. El job que publica no tiene
+token, así que M3 firma uno para el `ownerId` de la publicación:
+`kind: user`, `role: user`, 300 s de vigencia y `act: {"sub": "module-3"}`.
+
+Si la publicación no tiene un usuario dueño (se programó con un token de
+servicio, o es anterior a la migración 0003), M3 no llama al M1 y la
+publicación falla con `UNAUTHORIZED`.
+
+### `metadata`
 
 Respuesta real del M1 (la que se parsea):
 
@@ -164,15 +181,41 @@ Respuesta real del M1 (la que se parsea):
 `metadata` puede ser `null` si el contenido todavía no tiene metadatos; en ese
 caso M3 no publica y devuelve `INVALID_METADATA`.
 
+### `download-url`
+
+Publicado por el M1 en `develop` (`bb99c63`, PR #46, pedido en M1 #45):
+
+```json
+{
+  "url": "http://garage:3900/videos/<contentId>/video.mp4?X-Amz-Signature=…",
+  "expiresIn": 3600,
+  "contentType": "video/mp4",
+  "sizeBytes": 524288000
+}
+```
+
+La URL está firmada con el endpoint **interno** de Garage, así que M3 tiene
+que resolver `garage` y llegar al puerto 3900: el compose del M1 conecta
+`garage` a la red compartida `pubtube-broker`. M3 la descarga sin cabeceras
+de autenticación (la firma ya autoriza la lectura), por bloques de 1 MiB, a un
+archivo de `YOUTUBE_DOWNLOAD_DIR` (vacío = `/tmp`). Comprueba el tamaño contra
+`sizeBytes`, sube el archivo a YouTube y lo borra al terminar, haya salido
+bien o mal. La URL no se escribe en logs ni en `last_error`, solo su
+`esquema://host/ruta`.
+
+Si `contentType` no empieza con `video/`, M3 sube con `video/*` y YouTube
+detecta el formato.
+
 ### Dónde está usada
 
 | Parte | Archivo | Qué hace |
 |---|---|---|
-| Cliente REST y parseo | `app/infra/module1.py` → `get_content_metadata()` | Llama al endpoint, valida la respuesta y la convierte en `ContentMetadata`. |
-| Adaptador al publicador | `app/infra/publishers/youtube.py` → `content_from_m1()` | Combina esos metadatos con el archivo del video y arma `VideoContent`. |
+| Cliente REST y descarga | `app/infra/module1.py` → `get_content_metadata()`, `get_download_url()`, `download_video()` | Llama a las dos rutas, valida las respuestas y descarga la URL prefirmada. |
+| Token delegado | `app/services/tokens.py` → `sign_delegated_owner_token()` | Firma el Bearer del dueño (ADR-0015). |
+| Adaptador al publicador | `app/infra/publishers/youtube.py` → `content_from_m1()` | Arma `VideoContent` con los metadatos y el archivo temporal. |
 | Uso por defecto | `YouTubePublisher.__init__()` | Si no se inyecta otro `content_provider`, usa `content_from_m1`. |
-| Configuración | `app/config.py` | `MODULE1_BASE_URL`, `MODULE1_TIMEOUT_SECONDS`. |
-| Pruebas | `tests/test_module1_content.py` | Parseo, errores HTTP y combinación con el archivo local. |
+| Configuración | `app/config.py` | `MODULE1_BASE_URL`, `MODULE1_TIMEOUT_SECONDS`, `YOUTUBE_VIDEO_SOURCE`, `YOUTUBE_DOWNLOAD_DIR`, `YOUTUBE_DOWNLOAD_TIMEOUT_SECONDS`. |
+| Pruebas | `tests/test_module1_content.py`, `tests/test_token_delegado.py`, `tests/test_youtube_publisher.py` | Parseo, errores, descarga, borrado del temporal y que `/me` acepte el token delegado. |
 
 Mapeo de la respuesta de M1 a YouTube:
 
@@ -183,35 +226,24 @@ Mapeo de la respuesta de M1 a YouTube:
 | `tags` | `snippet.tags` |
 | `visibility` (`public`, `private`, `unlisted`) | `status.privacyStatus` |
 | `version` | Se registra/valida; no se envía a YouTube |
+| `download-url` → `contentType` | `mimetype` de la subida |
 
-Errores del M1 traducidos a códigos registrados:
+Errores traducidos a códigos registrados (la clase de reintento es la de
+ADR-0006):
 
-| Respuesta M1 | Código M3 |
+| Respuesta | Código M3 |
 |---|---|
-| `404` | `CONTENT_NOT_FOUND` |
-| `400` / `422` | `INVALID_METADATA` |
-| `401` / `403` | `UNAUTHORIZED` |
-| `5xx`, timeout, red caída, JSON ilegible | `PUBLISH_FAILED` |
+| Sin usuario dueño; M1 `401` / `403` | `UNAUTHORIZED` |
+| M1 `404`; Garage `404` | `CONTENT_NOT_FOUND` |
+| M1 `400` / `422` | `INVALID_METADATA` |
+| M1 `5xx` (incluido el `503` cuando no puede consultar `/me`), timeout, red caída, JSON ilegible | `PUBLISH_FAILED` |
+| Garage `403` (firma vencida) u otro error, descarga incompleta, sin espacio en disco | `PUBLISH_FAILED` |
 
-### Punto pendiente: el archivo del video
+### Desarrollo sin Garage
 
-El endpoint `GET /api/content/{contentId}/metadata` **no devuelve el video**
-ni su `storageUrl`. El M1 tampoco expone hoy una descarga o URL prefirmada de
-lectura. Por eso `content_from_m1()` usa provisionalmente
-`<YOUTUBE_VIDEO_DIR>/<contentId>.<ext>` y falla con `CONTENT_NOT_FOUND` si no
-existe.
-
-Para cerrar US-C3.4 falta acordar con M1 una de estas dos formas y
-documentarla en este mismo archivo:
-
-1. Un endpoint de descarga/URL prefirmada, por ejemplo
-   `GET /api/content/{contentId}/video`.
-2. Incluir `storageUrl` en la respuesta de metadatos o en
-   `GET /api/content/{contentId}`, y que M3 tenga acceso al bucket.
-
-Cuando exista, solo se reemplaza `_local_video_path()` en
-`app/infra/publishers/youtube.py`; el cliente de metadatos y la subida a
-YouTube no cambian.
+Con `YOUTUBE_VIDEO_SOURCE=local`, el archivo se busca en
+`<YOUTUBE_VIDEO_DIR>/<contentId>.<ext>` (mp4, mov, mkv, webm, avi o m4v) y no
+se borra después de subir. Los metadatos salen igual del M1.
 
 > `metadata.updated` sigue sin incluir `description` (ver
 > `docs/contratos/eventos.md`). M3 usa REST para obtenerla. Si más adelante se
