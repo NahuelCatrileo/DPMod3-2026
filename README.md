@@ -2,8 +2,8 @@
 
 **Equipo C** · Curso Dirección de Proyectos · 2026-2
 
-Consume `metadata.*` (el consumidor de eventos sigue pendiente; US-C3.4 ya
-obtiene los metadatos por REST del M1), publica `publish.scheduled`,
+Consume `metadata.*` (el consumidor de eventos sigue pendiente; US-C3.4
+obtiene los metadatos y el video por REST del M1), publica `publish.scheduled`,
 `publish.completed` y `publish.failed`. Programa publicaciones y las dispara a
 su hora contra YouTube Data API v3 (con modo simulado conmutable).
 
@@ -140,9 +140,12 @@ cobertura**. El umbral de la DoD es 70 %.
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | texto | US-C3, ADR-0008. Cliente OAuth "Aplicación web" de Google Cloud. Vacíos = OAuth sin configurar. |
 | `OAUTH_REDIRECT_URI` | URL | US-C3. Idéntica a la URI de redirección registrada en el cliente. |
 | `OAUTH_TOKEN_ENCRYPTION_KEY` | clave Fernet | US-C3.2. Cifra los tokens de Google en la base. Si cambia, hay que volver a autorizar la cuenta. |
-| `MODULE1_BASE_URL` | URL interna | US-C3.4. Base del M1 para `GET /api/content/{contentId}/metadata`. Por defecto `http://module1-api:8000`; no se usa el Gateway para esta lectura interna. |
-| `MODULE1_TIMEOUT_SECONDS` | float > 0 | US-C3.4. Timeout de la consulta de metadatos al M1. |
-| `YOUTUBE_VIDEO_DIR` | ruta | US-C3.5. Carpeta con los videos a subir, nombrados `<contentId>.<ext>`. Sigue siendo provisional: los metadatos ya salen del M1, pero falta que M1 entregue el archivo o una URL de descarga. |
+| `MODULE1_BASE_URL` | URL interna | US-C3.4. Base del M1 para `GET /api/content/{contentId}/metadata` y `/download-url`. Por defecto `http://module1-api:8000`; no se usa el Gateway para esta lectura interna. M3 llama con un token corto del dueño de la publicación (ADR-0015). |
+| `MODULE1_TIMEOUT_SECONDS` | float > 0 | US-C3.4. Timeout de las consultas al M1. |
+| `YOUTUBE_VIDEO_SOURCE` | `m1` \| `local` | Issue #31. De dónde sale el video. `m1` (default): URL prefirmada de Garage que entrega el M1, descargada a un temporal que se borra después de subir. `local`: `YOUTUBE_VIDEO_DIR`, para desarrollo sin Garage. |
+| `YOUTUBE_VIDEO_DIR` | ruta | US-C3.5. Con `YOUTUBE_VIDEO_SOURCE=local`, carpeta con los videos, nombrados `<contentId>.<ext>`. |
+| `YOUTUBE_DOWNLOAD_DIR` | ruta | Issue #31. Carpeta de los temporales con `YOUTUBE_VIDEO_SOURCE=m1`. Vacía = `/tmp`. Necesita espacio para el video más grande (M1 acepta hasta 2 GB) y permiso de escritura para el usuario `app`. |
+| `YOUTUBE_DOWNLOAD_TIMEOUT_SECONDS` | float > 0 | Issue #31. Timeout de cada lectura de la descarga (no del total). 60 por defecto. |
 
 ---
 
@@ -155,7 +158,7 @@ cobertura**. El umbral de la DoD es 70 %.
 | US-C2 · Scheduler de publicaciones | 8 | **Esqueleto — no comprometida** | Cancelación de jobs, pruebas de integración con reinicio real de contenedor |
 | US-C5 · Manejo de cuotas y errores | 5 | **Completa (adelantada)** | — |
 | US-C6 · Máquina de estados | 3 | **Completa** | — |
-| US-C3 · YouTube real | 8 | **En curso** (Sprint 3): OAuth listo (C3.1–C3.3), subida real con `videos.insert` reanudable (C3.5) y metadatos del M1 por REST (C3.4) | Archivo del video del M1 (C3.4), mapeo fino de errores (C3.6), pruebas y demo (C3.7–C3.8) |
+| US-C3 · YouTube real | 8 | **En curso**: OAuth listo (C3.1–C3.3), subida real con `videos.insert` reanudable (C3.5), metadatos y video del M1 por REST con token delegado (C3.4, issue #31, ADR-0015) | Probar `PUBLISHER_MODE=youtube` en la VPS, mapeo fino de errores (C3.6), pruebas y demo (C3.7–C3.8) |
 | US-C7 · Reintento manual | 3 | **Completa** (ADR-0013) | — |
 | Issue #11 · Cuentas de usuario y sesiones (pedido del Módulo 4) | — | **Completa y verificada a través del gateway en la VPS** (2026-12-07, ADR-0009, `docs/pruebas-issue-11.md`) | Nada para cerrar el issue. Para el navegador: HTTPS (o `AUTH_COOKIE_SECURE=false` en la VPS) y CORS o mismo origen (`docs/gateway-auth-usuarios.md` §4) |
 | Issue #23 · Historial de publicaciones para el Dashboard (pedido del Módulo 4) | — | **Contrato confirmado y punto de corte estable** (2026-12-17, ADR-0014 en Propuesta, `docs/pruebas-issue-23.md`) | Aceptar ADR-0014. Del lado del M4 y la UI: mostrar `data.items` en el Dashboard y la proyección de M4 #33 |
@@ -326,7 +329,7 @@ app/
 ├── infra/
 │   ├── db.py models.py    Persistencia (publication, Doc 3 §6; cuentas y sesiones, ADR-0009)
 │   ├── events/            Envelope + routing keys `m3.*` + publicador (doble y AMQP con confirms)
-│   ├── module1.py         Cliente REST de metadatos del M1 (US-C3.4)
+│   ├── module1.py         Cliente REST del M1: metadatos y descarga del video (US-C3.4)
 │   └── publishers/        Publisher, MockPublisher, YouTubePublisher, factory
 ├── services/              Casos de uso: programar y ejecutar publicación; emitir tokens y sesiones
 ├── scheduler/             APScheduler con job store persistente

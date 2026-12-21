@@ -45,6 +45,16 @@ class Publisher(ABC):
     name: str = "abstract"
 
     @abstractmethod
-    def publish_video(self, content_id: str) -> PublishResult:
+    def publish_video(
+        self,
+        content_id: str,
+        *,
+        owner_id: str | None = None,
+        correlation_id: str | None = None,
+    ) -> PublishResult:
         """Intenta publicar el contenido. No lanza excepciones de negocio:
-        los fallos esperables se devuelven como PublishResult.failure()."""
+        los fallos esperables se devuelven como PublishResult.failure().
+
+        `owner_id` es quien programó la publicación y `correlation_id` el de
+        la publicación. El publicador real los usa para pedir el video al M1
+        a nombre del dueño (ADR-0015); el mock los ignora."""

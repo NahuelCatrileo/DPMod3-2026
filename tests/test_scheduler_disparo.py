@@ -34,9 +34,9 @@ class RelojPublisher(MockPublisher):
         super().__init__(latency_seconds=0, failure_rate=0)
         self.llamadas: list[tuple[str, datetime]] = []
 
-    def publish_video(self, content_id: str):
+    def publish_video(self, content_id: str, **kwargs):
         self.llamadas.append((content_id, datetime.now(timezone.utc)))
-        return super().publish_video(content_id)
+        return super().publish_video(content_id, **kwargs)
 
 
 @pytest.fixture

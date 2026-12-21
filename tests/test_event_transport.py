@@ -93,9 +93,18 @@ class FakeConnection:
         self.broker = broker
         self.is_open = True
         self.channel_obj = FakeChannel(self)
+        self.process_calls = 0
+        # Imita un broker que ya cerró la conexión ociosa: pika lo descubre
+        # al leer el socket (StreamLostError).
+        self.fail_process = False
 
     def channel(self) -> FakeChannel:
         return self.channel_obj
+
+    def process_data_events(self, time_limit=None) -> None:
+        self.process_calls += 1
+        if self.fail_process:
+            raise FakePikaError("Stream connection lost: ConnectionResetError(104)")
 
     def close(self) -> None:
         self.is_open = False
@@ -316,6 +325,75 @@ def test_se_reconecta_y_reintenta_si_falla_la_publicacion(broker, caplog):
     assert broker.publicadas()[0]["routing_key"] == "m3.publish.scheduled"
     assert publicador.pending_count == 0
     assert "evento_publicacion_fallida" in caplog.text
+
+
+# --- Conexión ociosa (issue #31, punto 5) -----------------------------------
+
+
+def _reloj(monkeypatch, inicio: float = 1000.0) -> list[float]:
+    """Reemplaza el reloj del publicador; devuelve una lista mutable [ahora]."""
+    import app.infra.events.publisher as modulo
+
+    ahora = [inicio]
+    monkeypatch.setattr(
+        modulo,
+        "time",
+        SimpleNamespace(monotonic=lambda: ahora[0], time=time.time, sleep=lambda s: None),
+    )
+    return ahora
+
+
+def test_reusa_la_conexion_reciente_y_atiende_los_latidos(broker):
+    publicador = _publicador()
+
+    publicador.publish(_envelope())
+    publicador.publish(_envelope("publish.completed"))
+
+    assert len(broker.connections) == 1
+    # Antes de reusarla se procesaron los frames pendientes (latidos).
+    assert broker.connections[0].process_calls == 1
+
+
+def test_una_conexion_ociosa_se_renueva_antes_de_publicar(broker, monkeypatch, caplog):
+    caplog.set_level(logging.INFO)
+    ahora = _reloj(monkeypatch)
+    publicador = _publicador(heartbeat_seconds=30)
+    publicador.publish(_envelope())
+
+    ahora[0] += 31
+    publicador.publish(_envelope("publish.completed"))
+
+    assert len(broker.connections) == 2
+    assert broker.connections[0].is_open is False
+    assert len(broker.publicadas()) == 2
+    assert "amqp_reconexion_preventiva" in caplog.text
+    # Lo que se veía en la VPS: un intento fallido por StreamLostError.
+    assert "evento_publicacion_fallida" not in caplog.text
+
+
+def test_un_cierre_del_broker_se_detecta_sin_gastar_un_intento(broker, caplog):
+    caplog.set_level(logging.INFO)
+    publicador = _publicador()
+    publicador.publish(_envelope())
+    broker.connections[0].fail_process = True
+
+    publicador.publish(_envelope("publish.completed"))
+
+    assert len(broker.connections) == 2
+    assert len(broker.publicadas()) == 2
+    assert "amqp_conexion_cerrada_detectada" in caplog.text
+    assert "evento_publicacion_fallida" not in caplog.text
+
+
+def test_sin_heartbeat_no_reconecta_por_inactividad(broker, monkeypatch):
+    ahora = _reloj(monkeypatch)
+    publicador = _publicador(heartbeat_seconds=0)
+    publicador.publish(_envelope())
+
+    ahora[0] += 3600
+    publicador.publish(_envelope("publish.completed"))
+
+    assert len(broker.connections) == 1
 
 
 def test_si_no_puede_publicar_no_lanza_y_deja_el_evento_en_el_buffer(broker, caplog):

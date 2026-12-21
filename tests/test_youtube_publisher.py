@@ -94,7 +94,7 @@ def _publicador(tmp_path, peticion) -> tuple[YouTubePublisher, _Servicio]:
     contenido = _contenido(tmp_path)
     servicio = _Servicio(peticion)
     publicador = YouTubePublisher(
-        content_provider=lambda content_id: contenido,
+        content_provider=lambda content_id, **_: contenido,
         credentials_provider=lambda: _Credenciales(),
         service_factory=lambda credenciales: servicio,
     )
@@ -154,7 +154,7 @@ def test_sin_archivo_no_se_llama_a_youtube(tmp_path):
     servicio = _Servicio(peticion)
     contenido = VideoContent(title="x", file_path=tmp_path / "no-existe.mp4")
     publicador = YouTubePublisher(
-        content_provider=lambda content_id: contenido,
+        content_provider=lambda content_id, **_: contenido,
         credentials_provider=lambda: _Credenciales(),
         service_factory=lambda credenciales: servicio,
     )
@@ -170,7 +170,7 @@ def test_si_falla_la_credencial_se_devuelve_su_codigo(tmp_path):
         raise OAuthError("La cuenta de YouTube no está conectada.", http_status=409)
 
     publicador = YouTubePublisher(
-        content_provider=lambda content_id: _contenido(tmp_path),
+        content_provider=lambda content_id, **_: _contenido(tmp_path),
         credentials_provider=sin_cuenta,
         service_factory=lambda credenciales: _Servicio(_Peticion([])),
     )
@@ -268,3 +268,112 @@ def test_content_id_con_separadores_de_ruta_se_rechaza():
         content_from_local_file("../otro")
 
     assert exc.value.code is ErrorCode.INVALID_METADATA
+
+
+# --- Issue #31: descarga temporal del M1 ------------------------------------
+
+
+def _temporal(tmp_path) -> VideoContent:
+    archivo = tmp_path / "m3-c-001-descarga.mp4"
+    archivo.write_bytes(b"video descargado")
+    return VideoContent(title="Video", file_path=archivo, delete_after_upload=True)
+
+
+def test_el_temporal_se_borra_despues_de_subir(tmp_path):
+    contenido = _temporal(tmp_path)
+    publicador = YouTubePublisher(
+        content_provider=lambda content_id, **_: contenido,
+        credentials_provider=lambda: _Credenciales(),
+        service_factory=lambda credenciales: _Servicio(_Peticion([(None, {"id": VIDEO_ID})])),
+    )
+
+    resultado = publicador.publish_video("c-001")
+
+    assert resultado == PublishResult.ok(VIDEO_ID)
+    assert not contenido.file_path.exists()
+
+
+@pytest.mark.parametrize(
+    "peticion",
+    [
+        _PeticionQueFalla(_http_error(403, "quotaExceeded")),
+        _PeticionQueFalla(ConnectionResetError("corte")),
+        _PeticionQueFalla(RuntimeError("fallo no previsto")),
+    ],
+)
+def test_el_temporal_se_borra_aunque_falle_la_subida(tmp_path, peticion):
+    contenido = _temporal(tmp_path)
+    publicador = YouTubePublisher(
+        content_provider=lambda content_id, **_: contenido,
+        credentials_provider=lambda: _Credenciales(),
+        service_factory=lambda credenciales: _Servicio(peticion),
+    )
+
+    try:
+        publicador.publish_video("c-001")
+    except RuntimeError:
+        # Un fallo no previsto sube hasta execute_publication, que lo trata
+        # como transitorio; el temporal igual tiene que desaparecer.
+        pass
+
+    assert not contenido.file_path.exists()
+
+
+def test_un_archivo_local_no_se_borra(tmp_path):
+    peticion = _Peticion([(None, {"id": VIDEO_ID})])
+    publicador, _ = _publicador(tmp_path, peticion)
+
+    publicador.publish_video("c-001")
+
+    assert (tmp_path / "video.mp4").exists()
+
+
+def test_el_publicador_pasa_dueno_y_correlation_id_al_proveedor(tmp_path):
+    recibido: dict = {}
+    contenido = _contenido(tmp_path)
+
+    def proveedor(content_id, **kwargs):
+        recibido.update(kwargs, content_id=content_id)
+        return contenido
+
+    publicador = YouTubePublisher(
+        content_provider=proveedor,
+        credentials_provider=lambda: _Credenciales(),
+        service_factory=lambda credenciales: _Servicio(_Peticion([(None, {"id": VIDEO_ID})])),
+    )
+
+    publicador.publish_video("c-001", owner_id="dueno-1", correlation_id="corr-1")
+
+    assert recibido == {"content_id": "c-001", "owner_id": "dueno-1", "correlation_id": "corr-1"}
+
+
+def test_el_job_entrega_al_publicador_el_dueno_de_la_publicacion(session, events, tmp_path):
+    dueno = "8b3c1f0e-2d4a-4c5b-9e6f-7a8b9c0d1e2f"
+    publicacion = schedule_publication(
+        session,
+        content_id="c-dueno",
+        schedule_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+        tz_name="UTC",
+        owner_id=dueno,
+    )
+    recibido: dict = {}
+
+    def proveedor(content_id, **kwargs):
+        recibido.update(kwargs)
+        return _contenido(tmp_path)
+
+    set_publisher(
+        YouTubePublisher(
+            content_provider=proveedor,
+            credentials_provider=lambda: _Credenciales(),
+            service_factory=lambda credenciales: _Servicio(
+                _Peticion([(None, {"id": VIDEO_ID})])
+            ),
+        )
+    )
+    try:
+        execute_publication(publicacion.id)
+    finally:
+        set_publisher(None)
+
+    assert recibido == {"owner_id": dueno, "correlation_id": publicacion.correlation_id}
