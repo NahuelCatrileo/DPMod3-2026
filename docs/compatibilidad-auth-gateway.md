@@ -75,7 +75,7 @@ cross-origin ni cross-site, y CORS no interviene. No hay TLS en ningún tramo.
 | Clave | `JWT_SECRET_FILE` (nuevo) o `JWT_SECRET_KEY` | `JWT_SECRET_FILE` con `.strip()` | igual | igual | la misma que firma |
 | `sub` | UUID de la cuenta; `client_id` en servicios | obligatorio, texto no vacío | obligatorio, texto no vacío | obligatorio, **UUID** | obligatorio |
 | `kind` | `user` / `service` | se guarda; sin él, se deduce de `role` | **exige `user`** (si no, 403) | **exige `user`** (si no, 403) | `user`/`service`; sin él, por `role` |
-| `role` | el de la cuenta (`user`, `admin`) o del cliente | se guarda | — | — | `admin`, `publish-reader` |
+| `role` | el de la cuenta (`user`, `viewer`, `admin`) o del cliente | se guarda | — | — | `admin`, `publish-reader` |
 | `iat` | entero, hora del M3 | PyJWT 2.10 lo rechaza si es futuro, sin tolerancia | igual | igual | tolerancia 30 s |
 | `exp` | `iat + JWT_ACCESS_TOKEN_MINUTES·60` (30 min) | obligatorio | obligatorio | obligatorio | obligatorio, tolerancia 30 s |
 | `jti` | UUID4 | no se revisa | no | no | no (va al log) |

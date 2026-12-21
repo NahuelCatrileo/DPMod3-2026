@@ -159,6 +159,7 @@ cobertura**. El umbral de la DoD es 70 %.
 | US-C7 · Reintento manual | 3 | **Completa** (ADR-0013) | — |
 | Issue #11 · Cuentas de usuario y sesiones (pedido del Módulo 4) | — | **Completa y verificada a través del gateway en la VPS** (2026-12-07, ADR-0009, `docs/pruebas-issue-11.md`) | Nada para cerrar el issue. Para el navegador: HTTPS (o `AUTH_COOKIE_SECURE=false` en la VPS) y CORS o mismo origen (`docs/gateway-auth-usuarios.md` §4) |
 | Issue #23 · Historial de publicaciones para el Dashboard (pedido del Módulo 4) | — | **Contrato confirmado y punto de corte estable** (2026-12-17, ADR-0014 en Propuesta, `docs/pruebas-issue-23.md`) | Aceptar ADR-0014. Del lado del M4 y la UI: mostrar `data.items` en el Dashboard y la proyección de M4 #33 |
+| Issue #27 · Cuenta viewer de prueba en DEV (pedido del Módulo 4) | — | **Documentada y verificada** (2026-12-20, `docs/cuenta-viewer-dev.md`, `docs/pruebas-issue-27.md`) | Del lado del M4: correr la guía en su DEV para el E2E de US-D8.2 |
 
 **`failed` solo sale con el reintento manual (US-C7).** `POST
 /api/publish/{id}/now` devuelve una publicación `failed` a `pending` (matriz
@@ -350,6 +351,9 @@ app/
   autenticación (ADR-0011). Pruebas en `docs/pruebas-contrato-m4.md`
 - `docs/pruebas-issue-23.md` — confirmación del historial para el Dashboard,
   punto de corte de la paginación (ADR-0014) y verificación con dos cuentas
+- `docs/cuenta-viewer-dev.md` — asignar `role=viewer` a una cuenta desechable
+  de DEV para el E2E del RBAC del gateway (issue #27). Pruebas en
+  `docs/pruebas-issue-27.md`
 - `scrum/actas/` — actas de sprint, con las decisiones registradas
 - `ADR/` — decisiones con alternativas evaluadas
 - `USO-IA.md` — declaración de uso de IA generativa (Anexo D)
