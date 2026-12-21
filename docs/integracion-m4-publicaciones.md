@@ -15,15 +15,16 @@ eventos. Mientras tanto, lo que falta en el evento se obtiene de
 
 ## Paso 1 · Transiciones y eventos
 
-Exchange `pubtube.events` (topic, durable). La routing key es `m3.` + `type`
-(ADR-0010), que es lo que bindea la topología de M2 (`m3.publish.#`).
+Exchange `pubtube.events` (topic, durable). En AMQP, el `type` coincide con la routing key, que corresponde al
+binding `m3.publish.#` de M2 y M4. M4 también reconoce el formato anterior
+`publish.*` en eventos históricos.
 
 | Transición | Estado resultante | `type` | Routing key |
 |---|---|---|---|
-| Programada | `pending` | `publish.scheduled` | `m3.publish.scheduled` |
+| Programada | `pending` | `m3.publish.scheduled` | `m3.publish.scheduled` |
 | Iniciada | `publishing` | — (el estado existe, no emite evento) | — |
-| Completada | `published` | `publish.completed` | `m3.publish.completed` |
-| Fallida (definitiva) | `failed` | `publish.failed` | `m3.publish.failed` |
+| Completada | `published` | `m3.publish.completed` | `m3.publish.completed` |
+| Fallida (definitiva) | `failed` | `m3.publish.failed` | `m3.publish.failed` |
 | Reintento automático | `pending` | — (no emite evento) | — |
 | Cancelación | `cancelled` | — (el estado existe; sin endpoint ni evento) | — |
 | Reprogramación | — | No se soporta: se cancela y se programa de nuevo, con otro `publishId` | — |

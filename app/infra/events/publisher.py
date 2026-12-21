@@ -169,6 +169,8 @@ class AmqpEventPublisher(EventPublisher):
     ) -> bool:
         import pika
 
+        # M2 espera que el type del mensaje AMQP coincida con la routing key.
+        mensaje = {**envelope, "type": routing_key}
         ultimo_error: Exception | None = None
         for intento in range(1, retries + 1):
             try:
@@ -176,7 +178,7 @@ class AmqpEventPublisher(EventPublisher):
                 canal.basic_publish(
                     exchange=self._exchange,
                     routing_key=routing_key,
-                    body=json.dumps(envelope, ensure_ascii=False).encode("utf-8"),
+                    body=json.dumps(mensaje, ensure_ascii=False).encode("utf-8"),
                     properties=pika.BasicProperties(
                         content_type="application/json",
                         content_encoding="utf-8",
@@ -186,17 +188,16 @@ class AmqpEventPublisher(EventPublisher):
                         message_id=envelope["id"],
                         correlation_id=envelope["correlationId"],
                         timestamp=int(time.time()),
-                        type=envelope["type"],
+                        type=routing_key,
                         app_id=envelope.get("source"),
                     ),
                     mandatory=True,
                 )
                 logger.info(
                     "evento_publicado(amqp) exchange=%s routing_key=%s "
-                    "type=%s message_id=%s correlationId=%s",
+                    "message_id=%s correlationId=%s",
                     self._exchange,
                     routing_key,
-                    envelope["type"],
                     envelope["id"],
                     envelope["correlationId"],
                 )
