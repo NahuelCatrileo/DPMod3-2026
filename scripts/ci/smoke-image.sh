@@ -87,13 +87,30 @@ wait_for 45 "${http[@]}" "$gw/api/health" >/dev/null
 test "$(docker exec "$postgres" psql -XAt -U smoke -d smoke \
   -c "SELECT change_seq FROM publication WHERE id='smoke-existing'")" = 1
 
-token="$("${http[@]}" -d grant_type=client_credentials -d client_id=module-ci \
+# La sonda de despliegue usa credenciales de servicio (RBAC del Gateway,
+# US-D8.2: /api/publish/health no exige permiso de usuario).
+service_token="$("${http[@]}" -d grant_type=client_credentials -d client_id=module-ci \
   --data-urlencode "client_secret=$client_secret" "$m3/api/auth/token" | jq -er .access_token)"
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  echo "::add-mask::$service_token"
+fi
+service_auth=(-H "Authorization: Bearer $service_token")
+"${http[@]}" "${service_auth[@]}" "$gw/api/publish/health" >/dev/null
+
+# Las rutas /api/publish/schedule y /api/publish/{id}/status a través del
+# Gateway exigen un token de usuario (kind=user, role=user). Se emite con el
+# registro y login de M3.
+registered="$("${http[@]}" -H 'Content-Type: application/json' \
+  -d '{"displayName":"smoke","email":"smoke@ci.test","password":"clave-de-smoke-1"}' \
+  "$m3/api/auth/register")"
+owner_id="$(jq -er '.data.id' <<< "$registered")"
+token="$("${http[@]}" -H 'Content-Type: application/json' \
+  -d '{"email":"smoke@ci.test","password":"clave-de-smoke-1"}' \
+  "$m3/api/auth/login" | jq -er .access_token)"
 if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
   echo "::add-mask::$token"
 fi
 auth=(-H "Authorization: Bearer $token")
-"${http[@]}" "${auth[@]}" "$gw/api/publish/health" >/dev/null
 
 docker exec -i "$module" python - <<'PY'
 import os
@@ -120,7 +137,7 @@ published() {
 }
 wait_for 30 published >/dev/null
 
-docker exec -i "$module" python - "$video_id" <<'PY'
+docker exec -i "$module" python - "$video_id" "$owner_id" <<'PY'
 import json
 import os
 import sys
@@ -136,7 +153,7 @@ with pika.BlockingConnection(pika.URLParameters(os.environ["AMQP_URL"])) as conn
         event = json.loads(body)
         assert event["type"] == properties.type == method.routing_key == expected
         assert event["payload"]["contentId"] == "smoke-content"
-        assert event["payload"]["ownerId"] == "module-ci"
+        assert event["payload"]["ownerId"] == sys.argv[2]
     assert event["payload"]["youtubeVideoId"] == sys.argv[1]
 PY
 

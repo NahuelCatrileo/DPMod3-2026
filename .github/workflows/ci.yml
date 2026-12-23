@@ -117,28 +117,40 @@ jobs:
 
           curl "${retry[@]}" http://127.0.0.1:8000/api/health
 
-          token="$(docker exec gateway-under-test python -c \
-            'import os,time,jwt; print(jwt.encode({"sub":"module-ci","user_id":"module-ci","role":"admin","exp":int(time.time())+300}, os.environ["JWT_SECRET"], algorithm="HS256"))')"
-
-          curl "${retry[@]}" \
-            -H "Authorization: Bearer $token" \
-            -H "X-Correlation-Id: module-ci-${GITHUB_RUN_ID}" \
-            "http://127.0.0.1:8000$GATEWAY_SMOKE_PATH"
-
           # ADR-0007: token emitido por M3, validado por el gateway y por M3.
+          # El Gateway aplica RBAC (US-D8.2): /api/publish/health acepta
+          # credenciales de servicio, pero /api/publish/schedule y /status
+          # exigen un token de usuario (kind=user, role=user).
           set -o pipefail
           curl "${retry[@]}" "http://127.0.0.1:$MODULE_PORT/health"
           m3_token="$(curl --fail --silent --show-error \
             -d grant_type=client_credentials -d client_id=module-ci \
             --data-urlencode "client_secret=$CLIENT_SECRET" \
             "http://127.0.0.1:$MODULE_PORT/api/auth/token" | jq -r .access_token)"
+          echo "::add-mask::$m3_token"
+          curl "${retry[@]}" \
+            -H "Authorization: Bearer $m3_token" \
+            -H "X-Correlation-Id: module-ci-${GITHUB_RUN_ID}" \
+            "http://127.0.0.1:8000$GATEWAY_SMOKE_PATH"
+
+          # Cuenta desechable para las rutas /api/publish/* del Gateway.
+          curl --fail --silent --show-error --output /dev/null \
+            -H "Content-Type: application/json" \
+            -d '{"displayName":"module-ci","email":"module-ci@ci.test","password":"clave-de-ci-module-1"}' \
+            "http://127.0.0.1:$MODULE_PORT/api/auth/register"
+          user_token="$(curl --fail --silent --show-error \
+            -H "Content-Type: application/json" \
+            -d '{"email":"module-ci@ci.test","password":"clave-de-ci-module-1"}' \
+            "http://127.0.0.1:$MODULE_PORT/api/auth/login" | jq -r .access_token)"
+          echo "::add-mask::$user_token"
+
           schedule_at="$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ)"
           publish_id="$(curl --fail --silent --show-error \
-            -H "Authorization: Bearer $m3_token" -H "Content-Type: application/json" \
+            -H "Authorization: Bearer $user_token" -H "Content-Type: application/json" \
             -d "{\"contentId\":\"module-ci-${GITHUB_RUN_ID}\",\"scheduleAt\":\"$schedule_at\",\"timezone\":\"UTC\"}" \
             http://127.0.0.1:8000/api/publish/schedule | jq -r .publishId)"
           curl --fail --silent --show-error --output /dev/null \
-            -H "Authorization: Bearer $m3_token" \
+            -H "Authorization: Bearer $user_token" \
             "http://127.0.0.1:8000/api/publish/$publish_id/status"
 
       - name: Smoke-test user session (issue #11, ADR-0009)
