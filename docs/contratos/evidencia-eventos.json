@@ -1,0 +1,74 @@
+{
+  "modulo": "module-3",
+  "equipo": "C",
+  "generado": "2026-12-17T14:19:18+00:00",
+  "envelopeVersion": 1,
+  "exchange": "pubtube.events",
+  "publicamos": [
+    "publish.scheduled",
+    "publish.completed",
+    "publish.failed"
+  ],
+  "routingKeys": {
+    "publish.scheduled": "m3.publish.scheduled",
+    "publish.completed": "m3.publish.completed",
+    "publish.failed": "m3.publish.failed"
+  },
+  "consumimos": [
+    "metadata.updated (pendiente de acuerdo con Equipo A)"
+  ],
+  "puntosAbiertos": [
+    "Campo 'source': incluido segun Doc 3 §3.1 y la columna source de event_store (Doc 3 §6). El Doc 1 §6.3 lo omite. ¿Equipo B lo acepta?",
+    "Payload exacto de metadata.updated y fecha de disponibilidad. ¿Equipo A?",
+    "Bindings definitivos de M2 para m3.publish.# y red de Compose con M4 (q.m4.experience).",
+    "Campo 'ownerId' en los tres payloads (issue #24, pedido de M4). Es aditivo y el envelope sigue en version 1. Si M2 valida con additionalProperties:false, ¿acepta el campo?"
+  ],
+  "ejemplos": {
+    "publish.scheduled": {
+      "id": "f337cc25-3d1f-4fc3-a712-1934534e336c",
+      "type": "publish.scheduled",
+      "version": 1,
+      "timestamp": "2026-12-17T14:19:18Z",
+      "correlationId": "corr-evidencia-2026-09-10",
+      "causationId": "f337cc25-3d1f-4fc3-a712-1934534e336c",
+      "source": "module-3",
+      "payload": {
+        "contentId": "c-demo-ok",
+        "scheduleAt": "2026-12-17T14:24:19Z",
+        "timezone": "America/Santiago",
+        "ownerId": "00000000-0000-4000-8000-00000000a0a0"
+      }
+    },
+    "publish.completed": {
+      "id": "15292c5a-96c4-4e7e-8ed9-f392540c2987",
+      "type": "publish.completed",
+      "version": 1,
+      "timestamp": "2026-12-17T14:19:18Z",
+      "correlationId": "corr-evidencia-2026-09-10",
+      "causationId": "15292c5a-96c4-4e7e-8ed9-f392540c2987",
+      "source": "module-3",
+      "payload": {
+        "contentId": "c-demo-ok",
+        "youtubeVideoId": "8838c36c39e",
+        "publishedAt": "2026-12-17T14:19:18Z",
+        "ownerId": "00000000-0000-4000-8000-00000000a0a0"
+      }
+    },
+    "publish.failed": {
+      "id": "b7ef779c-9128-4c5f-9137-173d4395a298",
+      "type": "publish.failed",
+      "version": 1,
+      "timestamp": "2026-12-17T14:19:18Z",
+      "correlationId": "corr-evidencia-2026-09-10-fail",
+      "causationId": "b7ef779c-9128-4c5f-9137-173d4395a298",
+      "source": "module-3",
+      "payload": {
+        "contentId": "c-demo-error",
+        "errorCode": "OAUTH_ERROR",
+        "attempt": 1,
+        "reason": "Fallo simulado por el publicador mock (OAUTH_ERROR)",
+        "ownerId": "00000000-0000-4000-8000-00000000a0a0"
+      }
+    }
+  }
+}

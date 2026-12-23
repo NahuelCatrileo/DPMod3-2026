@@ -1,0 +1,77 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-pubtube}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pubtube}
+      POSTGRES_DB: ${POSTGRES_DB:-pubtube_m3}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pubtube}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Broker local: es el que usa el módulo por defecto (EVENT_TRANSPORT=amqp).
+  # Para la integración real, apunten AMQP_URL al broker de M2; los bindings
+  # m3.publish.# del exchange pubtube.events son de M2.
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  module3:
+    build: .
+    env_file: .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      # El transporte de eventos por defecto es AMQP: si el broker no está
+      # listo, el módulo igual arranca (conexión perezosa), pero con esto
+      # evitamos un primer evento fallido en el arranque normal.
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      # Permite forzar log sin tocar .env (p. ej. EVENT_TRANSPORT=log up).
+      EVENT_TRANSPORT: ${EVENT_TRANSPORT:-amqp}
+      AMQP_URL: ${AMQP_URL:-amqp://guest:guest@rabbitmq:5672/}
+      AMQP_EXCHANGE: ${AMQP_EXCHANGE:-pubtube.events}
+    ports:
+      - "8000:8000"
+    # Migraciones antes de arrancar: el clon limpio debe funcionar sin
+    # pasos manuales (Guía §4.4).
+    command: >
+      sh -c "alembic upgrade head &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  tests:
+    build: .
+    env_file: .env
+    environment:
+      APP_ENV: test
+      DATABASE_URL: sqlite:////tmp/test.db
+      SCHEDULER_ENABLED: "false"
+      EVENT_TRANSPORT: log
+      MOCK_LATENCY_SECONDS: "0"
+    profiles: ["tools"]
+    command: pytest -v --cov=app --cov-report=term-missing
+
+volumes:
+  pg_data:
+  rabbitmq_data:
